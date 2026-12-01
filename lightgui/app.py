@@ -1,10 +1,25 @@
 """Application bootstrap and main window assembly (IDE chrome).
 
-Phase 1: a minimal palette list on the side (pick a kind, click the
-canvas to place it — the full palette window is a later phase) and the
-XFrame canvas filling the centre. The canvas tracks its viewport size
-on resize; there is no fixed 800x600 canvas.
+Phase 4: menus, project I/O, code view, codegen, build/run. The menu
+bar lives in the Code window, not the main designer window — the C
+designer's placement (src/main.cpp: the menu bar is taken out of the
+main window and packed into the Code window, so the layout window is
+just the layout manager). Ctrl+E toggles the Code window from the
+main window, which is the way back in when it is hidden; the palette
+pane also carries a "Code (Ctrl+E)" button, next to the Object
+Inspector reopen button, for the same reason.
+
+Dirty tracking is snapshot-based: the project is dirty when its
+current .fdj text differs from the last saved/loaded text. That
+covers every mutation path (canvas drags, Inspector edits, deletes)
+without false positives from selection or palette-picking changes,
+which do not change the .fdj text.
 """
+
+import os
+import subprocess
+import sys
+import tempfile
 
 import gi
 
@@ -14,18 +29,41 @@ gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, Gtk  # noqa: E402
 
 from lightgui import __version__  # noqa: E402
+from lightgui import build as build_mod  # noqa: E402
+from lightgui import generator as generator_mod  # noqa: E402
+from lightgui.codeview import CodeWindow  # noqa: E402
 from lightgui.inspector import Inspector  # noqa: E402
 from lightgui.model import Project  # noqa: E402
+from lightgui.project_io import ProjectFile  # noqa: E402
 from lightgui.xframe import palette as palette_data  # noqa: E402
 from lightgui.xframe.canvas import Canvas  # noqa: E402
+
+
+def _git_hash():
+    """Short git hash of this checkout, or 'unknown'."""
+    repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    try:
+        proc = subprocess.run(
+            ["git", "-C", repo, "rev-parse", "--short", "HEAD"],
+            capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    text = proc.stdout.strip()
+    return text or "unknown"
 
 
 class Application:
     def __init__(self):
         self.project = Project()
+        self.project_file = ProjectFile(self.project)
+        self._saved_snapshot = self.project.save_text()
+        self.generated_path = None
+        self._run_console = None
+
         self.window = Gtk.Window(title="LightGUI — Python/GTK")
         self.window.set_default_size(1280, 800)
         self.window.connect("destroy", Gtk.main_quit)
+        self.window.connect("delete-event", self._on_window_delete)
         self.window.connect("key-press-event", self._on_window_key_press)
 
         vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
@@ -42,7 +80,8 @@ class Application:
         # selection.
         self.inspector = Inspector(
             self.project, canvas_state=self.canvas.state,
-            on_status=self.set_status)
+            on_status=self.set_status,
+            on_change=self._on_content_change)
         self.canvas.state.on_selection_change = self.inspector.refresh
         paned.pack1(self._build_palette_pane(), False, False)
         paned.pack2(self.canvas, True, False)
@@ -50,7 +89,88 @@ class Application:
         self.statusbar = Gtk.Label(label="Ready", xalign=0)
         self.statusbar.set_margin_start(6)
         vbox.pack_start(self.statusbar, False, False, 0)
+
+        # The Code window holds the menu bar (C placement) and the
+        # tabbed code editor; it starts hidden, Ctrl+E shows it.
+        self.code_window = CodeWindow(on_status=self.set_status)
+        self.menubar = self._build_menubar()
+        self.code_window.set_menubar(self.menubar)
+
         self._update_status()
+
+    # --- menus ---------------------------------------------------------------
+    # File (New/Open/Save/Save As/Generate/Build/Run/Quit), View
+    # (Code window Ctrl+E, Object Inspector), Help (About). The bar is
+    # packed into the Code window by __init__ (C placement).
+    def _build_menubar(self):
+        menubar = Gtk.MenuBar()
+
+        file_menu = Gtk.Menu()
+        file_item = Gtk.MenuItem(label="File")
+        file_item.set_submenu(file_menu)
+        menubar.append(file_item)
+        for label, callback in (
+                ("New", self.do_new),
+                ("Open…", self.do_open),
+                ("Save", self.do_save),
+                ("Save As…", self.do_save_as),
+                (None, None),
+                ("Generate…", self.do_generate),
+                ("Build", self.do_build),
+                ("Run", self.do_run),
+                (None, None),
+                ("Quit", self.do_quit)):
+            if label is None:
+                file_menu.append(Gtk.SeparatorMenuItem())
+                continue
+            item = Gtk.MenuItem(label=label)
+            item.connect("activate", lambda _i, cb=callback: cb())
+            file_menu.append(item)
+
+        view_menu = Gtk.Menu()
+        view_item = Gtk.MenuItem(label="View")
+        view_item.set_submenu(view_menu)
+        menubar.append(view_item)
+        # Guarded: _sync_code_menu_item() sets this item's state
+        # programmatically, which must not re-fire the toggle.
+        self._syncing_menu = False
+        self._code_menu_item = Gtk.CheckMenuItem(label="Code View")
+        self._code_menu_item.connect(
+            "toggled",
+            lambda _i: None if self._syncing_menu
+            else self.toggle_code_window())
+        view_menu.append(self._code_menu_item)
+        self._inspector_menu_item = Gtk.CheckMenuItem(
+            label="Object Inspector")
+        self._inspector_menu_item.set_active(True)
+        self._inspector_menu_item.connect(
+            "toggled", lambda _i: self.inspector.toggle())
+        view_menu.append(self._inspector_menu_item)
+
+        help_menu = Gtk.Menu()
+        help_item = Gtk.MenuItem(label="Help")
+        help_item.set_submenu(help_menu)
+        menubar.append(help_item)
+        about = Gtk.MenuItem(label="About")
+        about.connect("activate", lambda _i: self.show_about())
+        help_menu.append(about)
+
+        menubar.show_all()
+        return menubar
+
+    def show_about(self):
+        dialog = Gtk.AboutDialog()
+        dialog.set_program_name("LightGUI")
+        dialog.set_version(__version__)
+        dialog.set_comments(
+            "A visual GUI designer (Python/GTK port).\n"
+            "Git commit: %s" % _git_hash())
+        dialog.set_website("https://www.lightgui.com")
+        dialog.set_website_label("www.lightgui.com")
+        dialog.set_copyright("Copyright (c) 2026 XFrame")
+        dialog.set_transient_for(self.window)
+        dialog.run()
+        dialog.destroy()
 
     # --- palette pane -------------------------------------------------------
     def _build_palette_pane(self):
@@ -93,16 +213,23 @@ class Application:
         hint.set_margin_top(4)
         pane.pack_start(hint, False, False, 0)
         # Reopen the Inspector after closing it (it only hides; the
-        # C designer uses View -> Object Inspector — this app has no
-        # menu bar yet, so the palette pane carries the toggle).
+        # C designer uses View -> Object Inspector — the menu bar
+        # lives in the Code window, so the palette pane carries the
+        # toggles as well).
         insp_button = Gtk.Button(label="Object Inspector")
         insp_button.connect("clicked",
                             lambda _b: self.inspector.toggle())
         insp_button.set_margin_start(6)
         insp_button.set_margin_end(6)
         insp_button.set_margin_top(6)
-        insp_button.set_margin_bottom(6)
         pane.pack_start(insp_button, False, False, 0)
+        code_button = Gtk.Button(label="Code (Ctrl+E)")
+        code_button.connect("clicked",
+                            lambda _b: self.toggle_code_window())
+        code_button.set_margin_start(6)
+        code_button.set_margin_end(6)
+        code_button.set_margin_bottom(6)
+        pane.pack_start(code_button, False, False, 0)
         return pane
 
     def _palette_visible(self, model, tree_iter, _data):
@@ -151,12 +278,25 @@ class Application:
     def set_status(self, text):
         self.statusbar.set_text(text)
 
+    def _sync_dirty(self):
+        """Recompute the dirty flag from the .fdj snapshot."""
+        self.project_file.dirty = \
+            self.project.save_text() != self._saved_snapshot
+
+    def _on_content_change(self):
+        # Inspector edit (prop / event / bulk / colour / root).
+        self._sync_dirty()
+        self._update_status()
+
     def _on_canvas_change(self):
+        self._sync_dirty()
         self._update_status()
         self.canvas.queue_draw()
 
     def _update_status(self):
-        parts = ["%d widget(s)" % len(self.project.widgets)]
+        parts = ["%s%s" % (self.project_file.title,
+                           "*" if self.project_file.dirty else ""),
+                 "%d widget(s)" % len(self.project.widgets)]
         pending = self.canvas.pending_kind
         if pending:
             parts.append("placing: %s" % pending)
@@ -169,6 +309,157 @@ class Application:
                 parts.append("handles on")
         self.statusbar.set_text("  |  ".join(parts))
 
+    # --- File actions -----------------------------------------------------------
+    def _after_project_reload(self, message):
+        # Widgets loaded from a file were never wired to the canvas
+        # state; wire them so Inspector edits redraw, like placed ones.
+        for widget in self.project.widgets:
+            self.canvas.state._wire(widget)
+        self._saved_snapshot = self.project.save_text()
+        self.project_file.dirty = False
+        self.canvas.queue_draw()
+        self.inspector.refresh()
+        self.refresh_code_view()
+        self._update_status()
+        self.set_status(message)
+
+    def do_new(self):
+        if not self.project_file.confirm_discard(self.window):
+            return
+        self.project_file.new()
+        self.generated_path = None
+        self._after_project_reload("New project")
+
+    def do_open(self):
+        if not self.project_file.confirm_discard(self.window):
+            return
+        if self.project_file.open_dialog(self.window):
+            self.generated_path = None
+            self._after_project_reload("Opened %s"
+                                       % self.project_file.path)
+
+    def do_save(self):
+        try:
+            self.project_file.save()
+        except ValueError:
+            if not self.project_file.save_dialog(self.window):
+                return
+        self._saved_snapshot = self.project.save_text()
+        self.project_file.dirty = False
+        self._update_status()
+        self.set_status("Saved %s" % self.project_file.path)
+
+    def do_save_as(self):
+        if self.project_file.save_dialog(self.window):
+            self._saved_snapshot = self.project.save_text()
+            self.project_file.dirty = False
+            self._update_status()
+            self.set_status("Saved %s" % self.project_file.path)
+
+    # --- Generate / Build / Run ---------------------------------------------------
+    def _generate_text(self):
+        return generator_mod.generate(self.project)
+
+    def do_generate(self):
+        dialog = Gtk.FileChooserDialog(
+            title="Generate Python/XFrame — choose a folder",
+            parent=self.window,
+            action=Gtk.FileChooserAction.CREATE_FOLDER,
+            buttons=(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL,
+                     "_Generate", Gtk.ResponseType.ACCEPT))
+        response = dialog.run()
+        folder = dialog.get_filename() \
+            if response == Gtk.ResponseType.ACCEPT else None
+        dialog.destroy()
+        if not folder:
+            return
+        filename = generator_mod.default_filename(self.project)
+        path = os.path.join(folder, filename)
+        generator_mod.generate_to_file(self.project, path)
+        self.generated_path = path
+        self.code_window.show_generated(self._generate_text(), path)
+        self.code_window.show()
+        self._sync_code_menu_item()
+        self.set_status("Generated %s — Build with File -> Build, "
+                        "Run with File -> Run" % path)
+
+    def _ensure_generated(self):
+        """Generated script path, generating into a temp dir when the
+        user has not run Generate yet."""
+        if self.generated_path and os.path.isfile(self.generated_path):
+            return self.generated_path
+        folder = tempfile.mkdtemp(prefix="lightgui_gen_")
+        path = os.path.join(folder,
+                            generator_mod.default_filename(self.project))
+        generator_mod.generate_to_file(self.project, path)
+        self.generated_path = path
+        self.code_window.show_generated(self._generate_text(), path)
+        return path
+
+    def do_build(self):
+        path = self._ensure_generated()
+        result = build_mod.syntax_check(path)
+        build_mod.show_result_dialog(self.window, result, "Build")
+        self.set_status("Build OK — %s" % path if result.ok
+                        else "Build FAILED — see log")
+
+    def do_run(self):
+        path = self._ensure_generated()
+        result = build_mod.syntax_check(path)
+        if not result.ok:
+            build_mod.show_result_dialog(self.window, result, "Build")
+            self.set_status("Build FAILED — see log")
+            return
+        if self._run_console is not None:
+            self._run_console.destroy()
+        console = build_mod.BuildConsole(
+            title="Run — %s" % os.path.basename(path),
+            parent=self.window)
+        self._run_console = console
+        console.show()
+        console.run_command([sys.executable, path])
+        self.set_status("Running %s" % path)
+
+    # --- Code window ---------------------------------------------------------------
+    def _sync_code_menu_item(self):
+        if getattr(self, "_code_menu_item", None) is not None:
+            self._syncing_menu = True
+            try:
+                self._code_menu_item.set_active(
+                    self.code_window.is_visible())
+            finally:
+                self._syncing_menu = False
+
+    def toggle_code_window(self):
+        if self.code_window.is_visible():
+            self.code_window.hide()
+        else:
+            self.refresh_code_view()
+            self.code_window.show()
+        self._sync_code_menu_item()
+        if not self.code_window.is_visible():
+            self.set_status("Code window hidden — Ctrl+E to show it again")
+
+    def refresh_code_view(self):
+        """Regenerate into the Code window's generated tab — unless
+        that tab holds unsaved hand edits, which are kept (C)."""
+        if self.code_window.generated_view is None \
+                and not self.code_window.is_visible():
+            return
+        self.code_window.show_generated(
+            self._generate_text(), self.generated_path)
+
+    # --- quit / keys ------------------------------------------------------------------
+    def do_quit(self):
+        if not self.project_file.confirm_discard(self.window):
+            return
+        Gtk.main_quit()
+
+    def _on_window_delete(self, _window, _event):
+        # Confirm before closing with unsaved changes; returning True
+        # keeps the window open.
+        return not self.project_file.confirm_discard(self.window)
+
     def _on_window_key_press(self, _window, event):
         # The canvas handles Delete/Escape when focused; forward them
         # here too so they work when the palette has focus.
@@ -176,6 +467,32 @@ class Application:
         if key_name in ("Delete", "BackSpace", "Escape"):
             if self.canvas.state.key(key_name):
                 return True
+            return False
+        if not event.state & Gdk.ModifierType.CONTROL_MASK:
+            return False
+        # Do not hijack typing in an entry (e.g. the palette filter);
+        # Ctrl+E still works there, as the way back to the Code window.
+        focus = self.window.get_focus()
+        if isinstance(focus, Gtk.Entry) and key_name not in ("e", "E"):
+            return False
+        actions = {
+            "e": self.toggle_code_window,
+            "E": self.toggle_code_window,
+            "s": self.do_save,
+            "S": self.do_save,
+            "o": self.do_open,
+            "O": self.do_open,
+            "n": self.do_new,
+            "N": self.do_new,
+            "g": self.do_generate,
+            "G": self.do_generate,
+            "r": self.do_run,
+            "R": self.do_run,
+        }
+        action = actions.get(key_name)
+        if action is not None:
+            action()
+            return True
         return False
 
     def run(self):

@@ -264,10 +264,16 @@ class Inspector:
     = inspector.refresh`` so the Inspector follows canvas selection.
     """
 
-    def __init__(self, project, canvas_state=None, on_status=None):
+    def __init__(self, project, canvas_state=None, on_status=None,
+                 on_change=None):
         self.project = project
         self.canvas_state = canvas_state
         self.on_status = on_status
+        # Called whenever an edit changes project data (prop, event,
+        # bulk, colour, root) so the app can mark the project dirty.
+        # The canvas redraw itself still goes through widget.on_change
+        # / CanvasState._changed, as before.
+        self.on_change = on_change
         self._syncing = False
         # prop name -> editor widget (entry/spin/check/combo, or the
         # HBox holding one for font/colour props).
@@ -351,6 +357,11 @@ class Inspector:
         # fires the selection hook when the selection actually moved.
         if self.canvas_state is not None:
             self.canvas_state._changed()
+        self._notify_change()
+
+    def _notify_change(self):
+        if self.on_change is not None:
+            self.on_change()
 
     # --- refresh / selection tracking --------------------------------------
     def refresh(self):
@@ -457,6 +468,7 @@ class Inspector:
         target = self.project.selected
         if target is None:
             self._apply_root(prop, text)
+            self._notify_change()
             return
         try:
             target.set_prop(prop.name, text)
@@ -464,6 +476,7 @@ class Inspector:
             # Intermediate/invalid typing (e.g. a half-typed colour)
             # is ignored; the last valid value stands.
             return
+        self._notify_change()
         if prop.name == "name":
             self.selected_label.set_text(
                 "%s (%s)" % (target.name, target.pkind))
@@ -626,6 +639,7 @@ class Inspector:
             widget = self.project.selected
             if widget is not None:
                 set_event_handler(widget, ev, entry_widget.get_text())
+                self._notify_change()
 
         entry.connect("changed", _on_changed)
         entry.set_hexpand(True)
