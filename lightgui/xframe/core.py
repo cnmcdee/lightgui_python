@@ -23,8 +23,9 @@ scrollbars, scales, text views, containers, images, progress bars,
 spin edits, calendars, colour pickers, list/tree views, notebooks,
 menus/toolbars/statusbar/splitter/shape, dialogs/windows. Pixel
 parity with C is NOT required; drawings must be recognisable as the
-widget. Stock / Instrumentation families keep the Phase 1 panel
-drawing; their faithful rendering is Phase 6 work.
+widget. Stock / Instrumentation families draw in their own modules
+(lightgui/xframe/stock.py and instruments.py, Phase 6); the generic
+panel drawing survives only as a fallback in those modules.
 
 Live-apply (Phase 2): ``Widget.set_prop`` validates against the
 property table in :mod:`lightgui.props`, updates state, marks the
@@ -2380,6 +2381,16 @@ def lookup(kind):
     entry = _palette.find(kind)
     if entry is None:
         return None
+    # Phase 6: the Stock (37) + Instrumentation (66) registry names
+    # draw in their own modules (stock.py / instruments.py), not in
+    # the generic archetype classes. Dispatch is on the registry
+    # NAME, not the palette kind: kinds are shared across families
+    # (kind "VWAP" is IndAnchoredVWAP, IndVWAP and StockVWAP; kind
+    # "Arrow" is StockArrow and TArrow), so kind-keyed dispatch
+    # would hijack the Ind*/T* entries into the Phase 6 classes.
+    cls = _KIND_CLASSES.get(entry.name)
+    if cls is not None:
+        return cls
     return ARCHETYPE_CLASSES[entry.archetype]
 
 
@@ -2403,3 +2414,29 @@ def create(kind, name, x=0, y=0, width=None, height=None, props=None,
 
 def is_known_kind(kind):
     return _palette.find(kind) is not None
+
+
+# --- Phase 6: Stock + Instrumentation --------------------------------------
+# The two family modules live beside core.py; they import the Widget
+# base + draw helpers from here, so they are imported at the bottom
+# (after every name they need exists) rather than at the top, which
+# would be circular. Their registry-name -> class map overrides the
+# archetype dispatch in lookup() above. props_phase6 registers the 103
+# property tables on import, so set_prop validation and the
+# generator's model-only comments work in the designer and in
+# generated apps (which import only this module).
+_KIND_CLASSES = {}
+
+from lightgui.xframe import stock as _stock_mod
+from lightgui.xframe import instruments as _inst_mod
+# Keyed by registry NAME (see lookup()): the Stock* names draw in
+# StockWidget, the Inst* names in InstWidget. Everything else keeps
+# the archetype dispatch -- in particular IndVWAP/IndAnchoredVWAP
+# (kind "VWAP") stay IndicatorWidget and TArrow (kind "Arrow")
+# stays a Button.
+for _entry in _palette.PALETTE:
+    if _entry.name.startswith("Stock"):
+        _KIND_CLASSES[_entry.name] = _stock_mod.StockWidget
+    elif _entry.name.startswith("Inst"):
+        _KIND_CLASSES[_entry.name] = _inst_mod.InstWidget
+from lightgui import props_phase6  # noqa: F401
