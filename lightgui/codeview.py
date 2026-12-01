@@ -27,8 +27,10 @@ import re
 import gi
 
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+gi.require_version("PangoCairo", "1.0")
 
-from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
+from gi.repository import Gdk, GLib, Gtk, Pango, PangoCairo  # noqa: E402
 
 # Built-in themes, copied from the C CodeTheme::builtin() values
 # (src/theme.cpp). Monokai is the default, matching the C code view.
@@ -509,7 +511,7 @@ class CodeView(Gtk.Box):
                 cr.set_source_rgb(*fg)
                 cr.move_to((self.FOLD_COLUMN - mw) / 2,
                            y + (rect.height - mh) / 2)
-                cr.show_layout(layout)
+                PangoCairo.show_layout(cr, layout)
             # Line number, right-aligned before the divider.
             text = str(line + 1)
             layout = gutter.create_pango_layout(text)
@@ -517,7 +519,7 @@ class CodeView(Gtk.Box):
             tw, th = layout.get_pixel_size()
             cr.set_source_rgb(*num_rgb)
             cr.move_to(alloc.width - 4 - tw, y + (rect.height - th) / 2)
-            cr.show_layout(layout)
+            PangoCairo.show_layout(cr, layout)
         # Divider between gutter and code.
         cr.set_source_rgb(*fg)
         cr.set_line_width(1.0)
@@ -633,6 +635,10 @@ class CodeWindow:
         return hbox
 
     def _set_tab_label(self, view, title):
+        # Not a page yet (new_tab sets the text before appending):
+        # get_tab_label() would hit a GTK assertion, so check first.
+        if self.notebook.page_num(view) < 0:
+            return
         tab = self.notebook.get_tab_label(view)
         if tab is None:
             return

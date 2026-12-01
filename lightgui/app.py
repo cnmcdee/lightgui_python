@@ -434,17 +434,20 @@ class Application:
         if self.code_window.is_visible():
             self.code_window.hide()
         else:
-            self.refresh_code_view()
+            self.refresh_code_view(force=True)
             self.code_window.show()
         self._sync_code_menu_item()
         if not self.code_window.is_visible():
             self.set_status("Code window hidden — Ctrl+E to show it again")
 
-    def refresh_code_view(self):
+    def refresh_code_view(self, force=False):
         """Regenerate into the Code window's generated tab — unless
-        that tab holds unsaved hand edits, which are kept (C)."""
+        that tab holds unsaved hand edits, which are kept (C).
+        Skipped when there is no generated tab and the window is
+        hidden, unless *force* (opening the window creates the tab).
+        """
         if self.code_window.generated_view is None \
-                and not self.code_window.is_visible():
+                and not self.code_window.is_visible() and not force:
             return
         self.code_window.show_generated(
             self._generate_text(), self.generated_path)
