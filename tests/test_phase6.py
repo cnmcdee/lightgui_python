@@ -285,6 +285,88 @@ class Phase6DrawTests(unittest.TestCase):
         high = _count_colour(_draw(widget), (40, 120, 200))
         self.assertGreater(high, low * 3)
 
+    def test_seg14_glyphs_match_c_map(self):
+        """Each 14-seg glyph lights exactly C's segment set
+        (InstSeg14Display5.h segment_map): probe every segment of
+        a single digit and compare lit/dim against the map. This is
+        the test that catches the wrong-ids / diagonal-blob class:
+        I/K/M/V/W render differently from the draft's maps."""
+        from lightgui.xframe.instruments import (
+            _FOURTEEN_MAP, _seg_rects)
+        universe = ("a", "b", "c", "d", "e", "f", "g1", "g2",
+                    "h", "i", "j", "k", "l", "m")
+        for ch in "HELLOIMVWX\"'":
+            widget = core.create("InstSeg14Display1",
+                                 "Seg14_001", 0, 0, 90, 110)
+            widget.set_prop("value", ch)
+            surface = _draw(widget)
+            rects, lines = _seg_rects(10, 10, 70, 90, "fourteen")
+            expected = set(_FOURTEEN_MAP[ch].split())
+            for seg in universe:
+                if seg in rects:
+                    rx, ry, rw, rh = rects[seg]
+                    px, py = int(rx + rw / 2), int(ry + rh / 2)
+                else:
+                    x0, y0, x1, y1 = lines[seg]
+                    px, py = int((x0 + x1) / 2), int((y0 + y1) / 2)
+                r, g, b = _pixel(surface, px, py)
+                lit = (abs(r - 255) <= 40 and abs(g - 176) <= 40
+                       and b <= 40)
+                self.assertEqual(lit, seg in expected,
+                                 "%r seg %s at (%d,%d) = (%d,%d,%d)"
+                                 % (ch, seg, px, py, r, g, b))
+
+    def test_seg16_mw_clean(self):
+        """16-seg M/W use the split forms (C InstSeg16Display5.h):
+        M lights the top diagonals + centre vertical, W the bottom
+        diagonals + lower centre vertical."""
+        from lightgui.xframe.instruments import (
+            _SIXTEEN_MAP, _seg_rects)
+        universe = ("a1", "a2", "b", "c", "d1", "d2", "e", "f",
+                    "g1", "g2", "h", "i", "j", "k", "l", "m")
+        for ch, must_have in (("M", {"h", "i", "j"}),
+                              ("W", {"k", "l", "m"})):
+            widget = core.create("InstSeg16Display1",
+                                 "Seg16_001", 0, 0, 90, 110)
+            widget.set_prop("value", ch)
+            surface = _draw(widget)
+            rects, lines = _seg_rects(10, 10, 70, 90, "sixteen")
+            expected = set(_SIXTEEN_MAP[ch].split())
+            self.assertTrue(must_have <= expected, (ch, expected))
+            for seg in must_have:
+                if seg in rects:
+                    rx, ry, rw, rh = rects[seg]
+                    px, py = int(rx + rw / 2), int(ry + rh / 2)
+                else:
+                    x0, y0, x1, y1 = lines[seg]
+                    px, py = int((x0 + x1) / 2), int((y0 + y1) / 2)
+                r, g, b = _pixel(surface, px, py)
+                self.assertTrue(
+                    abs(r - 255) <= 40 and abs(g - 176) <= 40
+                    and b <= 40,
+                    "%r seg %s should be lit, got (%d,%d,%d)"
+                    % (ch, seg, r, g, b))
+
+    def test_seven_seg_8_vs_1(self):
+        """7-seg: 8 lights all segments, 1 only b+c (C
+        DigitalReadout seg[10][7])."""
+        from lightgui.xframe.instruments import _seg_rects
+        for ch, lit_segs in (("8", set("abcdefg")), ("1", {"b", "c"})):
+            widget = core.create("InstLedDigits1",
+                                 "Led1_001", 0, 0, 90, 110)
+            widget.set_prop("value", ch)
+            surface = _draw(widget)
+            rects, _lines = _seg_rects(10, 10, 70, 90, "seven")
+            for seg in "abcdefg":
+                rx, ry, rw, rh = rects[seg]
+                px, py = int(rx + rw / 2), int(ry + rh / 2)
+                r, g, b = _pixel(surface, px, py)
+                lit = (abs(r - 255) <= 40 and abs(g - 60) <= 40
+                       and abs(b - 35) <= 40)
+                self.assertEqual(lit, seg in lit_segs,
+                                 "%r seg %s = (%d,%d,%d)"
+                                 % (ch, seg, r, g, b))
+
     def test_gauge_lamp_segments_render(self):
         widget = core.create("InstAnalogGauge", "InstAnalogGauge_001",
                              0, 0, 200, 200)
