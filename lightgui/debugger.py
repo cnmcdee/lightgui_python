@@ -535,7 +535,10 @@ class PdbSession:
                 frame = parsed
                 break
         bp_id = 0
-        if frame is not None:
+        if frame is not None and "--Return--" not in response:
+            # A --Return-- stop is reported at the returning
+            # function's last line, which may itself be a
+            # breakpoint line — that is a step stop, not a hit.
             for bp in self._breakpoints:
                 if bp.id and bp.file == frame.file \
                         and bp.line == frame.line and bp.enabled:
@@ -608,8 +611,15 @@ class PdbSession:
         return self._exec("step", timeout_s)
 
     def step_over(self, timeout_s=None):
-        """Step over the current line (pdb ``next``)."""
-        return self._exec("next", timeout_s)
+        """Step over the current line (pdb ``next``). Stepping over
+        the last line of a function stops at pdb's ``--Return--``
+        event inside that function; one more step lands in the
+        caller, like GDB's ``next``."""
+        if not self._exec("next", timeout_s):
+            return False
+        if "--Return--" in self._last_exec_response:
+            return self._exec("next", timeout_s)
+        return True
 
     def step_out(self, timeout_s=None):
         """Step out of the current function (pdb ``return``). At

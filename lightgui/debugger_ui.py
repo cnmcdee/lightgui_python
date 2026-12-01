@@ -677,6 +677,9 @@ class DebuggerWindow:
             self.on_status(text)
 
     def _after_state_change(self):
+        # Sync hit counts from pdb so the Hits column is accurate.
+        if self.session.state == STATE_STOPPED:
+            self.session.refresh_breakpoints()
         self._refresh_all()
         self._update_buttons()
         self._drain_output()

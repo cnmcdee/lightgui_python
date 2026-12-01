@@ -142,6 +142,23 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(self.session.state, STATE_EXITED)
         self.assertIn("total 13", self.session.target_output())
 
+    def test_step_over_last_line_lands_in_caller(self):
+        # Stepping over the last line of a function (return b) must
+        # land in the caller, not sit on the --Return-- event inside
+        # the function at a line that happens to hold a breakpoint.
+        self.assertTrue(self.session.start(self.script))
+        self.session.add_breakpoint("%s:4" % self.script)
+        self.assertTrue(self.session.cont())
+        self.assertEqual(self.session.last_stop.frame.line, 4)
+        self.assertTrue(self.session.step_over())
+        self.assertEqual(self.session.last_stop.frame.line, 5)
+        self.assertTrue(self.session.step_over())
+        self.assertEqual(self.session.last_stop.frame.function,
+                         "<module>")
+        self.assertEqual(self.session.last_stop.frame.line, 7)
+        self.assertEqual(self.session.last_stop.reason,
+                         "end-stepping-range")
+
     def test_locals_evaluation(self):
         self.assertTrue(self.session.start(self.script))
         self.session.add_breakpoint("%s:7" % self.script)
