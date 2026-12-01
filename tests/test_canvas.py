@@ -161,5 +161,64 @@ class CanvasDragTests(unittest.TestCase):
                           self.state.viewport_height), (1280, 720))
 
 
+class BoundsChangeTests(unittest.TestCase):
+    """Phase 7 fix B: the Inspector must learn about a programmatic
+    resize of the selected widget without a selection change."""
+
+    def setUp(self):
+        self.state = CanvasState(Project())
+        self.bounds_calls = []
+        self.selection_calls = []
+        self.state.on_bounds_change = lambda: self.bounds_calls.append(1)
+        self.state.on_selection_change = (
+            lambda: self.selection_calls.append(1))
+
+    def test_programmatic_resize_fires_bounds_hook(self):
+        widget = self.state.place("GtkButton", 10, 10, 150, 36)
+        # place() selects: selection hook fires, bounds hook does not
+        # (the selection change already refreshes the Inspector).
+        self.assertEqual(self.selection_calls, [1])
+        self.assertEqual(self.bounds_calls, [])
+        widget.resize_to(260, 60)
+        self.assertEqual(len(self.bounds_calls), 1)
+        widget.set_prop("width", "300")
+        self.assertEqual(len(self.bounds_calls), 2)
+        self.assertEqual(widget.width, 300)
+
+    def test_selection_change_does_not_fire_bounds_hook(self):
+        self.state.place("GtkButton", 10, 10, 150, 36)
+        self.state.place("GtkLabel", 300, 10, 180, 30)
+        self.assertEqual(self.bounds_calls, [])
+
+    def test_unrelated_prop_change_does_not_fire_bounds_hook(self):
+        widget = self.state.place("GtkButton", 10, 10, 150, 36)
+        widget.set_prop("label", "New caption")
+        self.assertEqual(self.bounds_calls, [])
+
+    def test_set_bounds_and_move_fire_bounds_hook(self):
+        widget = self.state.place("GtkButton", 10, 10, 150, 36)
+        widget.set_bounds(20, 20, 200, 50)
+        self.assertEqual(len(self.bounds_calls), 1)
+        widget.move_to(30, 30)
+        self.assertEqual(len(self.bounds_calls), 2)
+
+    def test_handle_drag_fires_bounds_hook(self):
+        # The drag path (CanvasDragTests) must keep working: a handle
+        # drag resizes the widget and fires the hook, so the
+        # Inspector geometry rows track the drag live.
+        widget = self.state.place("GtkButton", 100, 80, 150, 36)
+        self.state.button_press(150, 100, now_ms=1000.0)
+        self.state.button_release(150, 100)
+        self.state.button_press(152, 101, now_ms=1200.0)
+        self.assertTrue(self.state.handles_on)
+        # SE handle centre is (250, 116); grab it and drag +20/+10.
+        self.state.button_press(250, 116, now_ms=1300.0)
+        self.assertTrue(self.state.handle_drag)
+        before = len(self.bounds_calls)
+        self.state.motion(270, 126)
+        self.assertGreater(len(self.bounds_calls), before)
+        self.assertEqual((widget.width, widget.height), (170, 46))
+
+
 if __name__ == "__main__":
     unittest.main()

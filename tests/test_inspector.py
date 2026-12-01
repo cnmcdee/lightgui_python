@@ -326,6 +326,33 @@ class InspectorGtkTests(unittest.TestCase):
         self.assertEqual(self.inspector.selected_label.get_text(),
                          "Window (Root)")
 
+    def test_programmatic_resize_refreshes_geometry_rows(self):
+        # Phase 7 fix B: resize without a selection change must
+        # update the geometry spins (they used to lag until the
+        # next selection). No rebuild: the same editor widgets stay
+        # in place, so focus is never stolen.
+        state = CanvasState(self.project)
+        state._wire(self.button)
+        state.on_selection_change = self.inspector.refresh
+        state.on_bounds_change = self.inspector.refresh_geometry
+        state.select(self.button.id)  # primes selection/bounds memory
+        width_spin = self.inspector.editor_for("width")
+        height_spin = self.inspector.editor_for("height")
+        label_entry = self.inspector.entry_for("label")
+        self.button.resize_to(260, 60)
+        self.assertEqual(width_spin.get_value(), 260)
+        self.assertEqual(height_spin.get_value(), 60)
+        self.assertIs(self.inspector.editor_for("width"), width_spin)
+        self.assertIs(self.inspector.entry_for("label"), label_entry)
+        # A spin edit still live-applies afterwards.
+        width_spin.set_value(200)
+        self.assertEqual(self.button.width, 200)
+
+    def test_refresh_geometry_is_noop_without_selection(self):
+        self.project.clear_selection()
+        self.inspector.refresh()
+        self.inspector.refresh_geometry()  # root rows: must not raise
+
     def test_bulk_buttons_apply_to_right_widgets(self):
         label = self.project.add_widget("GtkLabel", 300, 10, 180, 30)
         self.project.clear_selection()
