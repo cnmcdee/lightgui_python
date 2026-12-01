@@ -29,6 +29,8 @@ import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 
+import cairo  # noqa: F401  (registers the cairo.Context converter with gi)
+
 from gi.repository import Gdk, Gtk  # noqa: E402
 
 from lightgui.model import Project  # noqa: E402

@@ -9,6 +9,7 @@ on resize; there is no fixed 800x600 canvas.
 import gi
 
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
 
 from gi.repository import Gdk, Gtk  # noqa: E402
 
@@ -78,6 +79,8 @@ class Application:
         hint = Gtk.Label(
             label="Pick a widget, then click the canvas to place it.",
             xalign=0)
+        hint.set_line_wrap(True)
+        hint.set_max_width_chars(32)
         hint.set_margin_start(6)
         hint.set_margin_top(4)
         pane.pack_start(hint, False, False, 0)

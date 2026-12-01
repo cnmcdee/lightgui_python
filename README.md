@@ -19,12 +19,15 @@ and https://github.com/cnmcdee/lightgui_rust (Rust port).
 - Python 3.10+
 - PyGObject (`python3-gi`, GTK 3)
 - pycairo (`python3-cairo`) — the XFrame widgets draw with Cairo
+- `python3-gi-cairo` — the PyGObject/Cairo bridge; without it the
+  canvas `draw` signal fails with "Couldn't find foreign struct
+  converter for 'cairo.Context'"
 - GTK 3.24
 
 On Debian/Ubuntu/Parrot:
 
 ```
-sudo apt install python3-gi python3-cairo gir1.2-gtk-3.0
+sudo apt install python3-gi python3-cairo python3-gi-cairo gir1.2-gtk-3.0
 ```
 
 ## Run
