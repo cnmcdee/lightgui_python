@@ -73,6 +73,11 @@ class CanvasState:
         self.last_press_id = -1
         self.last_press_ms = 0.0
         self.on_change = None      # called after any state change
+        # Phase 3: called only when the selection actually changes
+        # (the Inspector refreshes on it; prop edits and drags do
+        # not rebuild the Inspector, or typing would lose focus).
+        self.on_selection_change = None
+        self._last_selected_id = None
 
     # --- selection --------------------------------------------------------
     @property
@@ -248,6 +253,11 @@ class CanvasState:
             widget.handles_on = (widget is selected and self.handles_on)
         if self.on_change is not None:
             self.on_change()
+        selected_id = self.project.selected_id
+        if selected_id != self._last_selected_id:
+            self._last_selected_id = selected_id
+            if self.on_selection_change is not None:
+                self.on_selection_change()
 
 
 class Canvas(Gtk.DrawingArea):
@@ -331,7 +341,9 @@ class Canvas(Gtk.DrawingArea):
             alloc = self.get_allocation()
             width, height = alloc.width, alloc.height
         cr.save()
-        cr.set_source_rgb(*BACKGROUND_RGB)
+        cr.set_source_rgb(
+            *_core.parse_color(self.state.project.background,
+                               BACKGROUND_RGB))
         cr.paint()
         # Dotted grid, one dot every 24px (Rust redraw_canvas).
         cr.set_source_rgb(*GRID_RGB)
