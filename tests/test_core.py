@@ -11,7 +11,17 @@ class RegistryTests(unittest.TestCase):
         for entry in palette.PALETTE:
             cls = core.lookup(entry.name)
             self.assertIsNotNone(cls, entry.name)
-            self.assertEqual(cls.ARCHETYPE, entry.archetype)
+            if entry.name.startswith("Stock"):
+                # Phase 6: Stock kinds draw in stock.StockWidget,
+                # whose ARCHETYPE is "Chart" regardless of the
+                # palette's per-kind archetype (Indicator etc.).
+                from lightgui.xframe import stock as stock_mod
+                self.assertIs(cls, stock_mod.StockWidget, entry.name)
+            elif entry.name.startswith("Inst"):
+                from lightgui.xframe import instruments as inst_mod
+                self.assertIs(cls, inst_mod.InstWidget, entry.name)
+            else:
+                self.assertEqual(cls.ARCHETYPE, entry.archetype)
 
     def test_unknown_kind_is_none(self):
         self.assertIsNone(core.lookup("GtkNoSuchWidget"))

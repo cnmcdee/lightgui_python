@@ -88,12 +88,13 @@ class GenericSetTests(unittest.TestCase):
         self.assertEqual(props.props_for("GtkNoSuchWidget"),
                          tuple(props.GENERIC_PROPS))
 
-    def test_stock_and_instrument_kinds_generic_only_for_now(self):
-        # Phase 6 adds their tables; Phase 2 gives them the generic
-        # set only (plus nothing custom).
+    def test_stock_and_instrument_kinds_have_phase6_tables(self):
+        # Phase 6 adds their tables (generic set first, then each
+        # widget's own props from the C tables). The Ind* indicator
+        # entries keep the generic set only -- they are out of scope.
         self.assertEqual(props.custom_props_for("IndRSI"), ())
-        self.assertEqual(props.custom_props_for("InstLedRed"), ())
-        self.assertEqual(props.custom_props_for("StockLineChart"), ())
+        self.assertTrue(props.custom_props_for("InstLedRed"))
+        self.assertTrue(props.custom_props_for("StockLineChart"))
 
 
 class PerWidgetTests(unittest.TestCase):
