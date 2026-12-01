@@ -45,7 +45,7 @@ GENERIC_PROPS = (
     PropDef("border-width", "Int", "0", 0, 100, (), (), "Border.Width", False),
     PropDef("border-color", "Color", "", 0, 0, (), (), "Border.Color", False),
     PropDef("border-radius", "Int", "0", 0, 1000, (), (), "Border.Radius", False),
-    PropDef("tooltip-text", "Str", "", 0, 0, (), (), "Hint", True),
+    PropDef("tooltip-text", "Str", "", 0, 0, (), (), "Tooltip", True),
     PropDef("enabled", "Bool", "true", 0, 0, (), (), "Enabled", False),
     PropDef("visible", "Bool", "true", 0, 0, (), (), "Visible", False),
     PropDef("font-name", "Str", "", 0, 0, (), (), "Font.Name", False),

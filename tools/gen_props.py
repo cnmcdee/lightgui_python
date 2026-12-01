@@ -141,7 +141,7 @@ DISPLAY = {
     "font-strikeout": "Font.Style.StrikeOut",
     "border-width": "Border.Width", "border-color": "Border.Color",
     "border-radius": "Border.Radius",
-    "tooltip-text": "Hint", "hint": "Hint", "show-hint": "ShowHint",
+    "tooltip-text": "Tooltip", "hint": "Hint", "show-hint": "ShowHint",
     "cursor": "Cursor", "tab-order": "TabOrder", "tab-stop": "TabStop",
     "min-width": "Constraints.MinWidth",
     "min-height": "Constraints.MinHeight",
