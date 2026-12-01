@@ -77,7 +77,14 @@ class CanvasState:
         # (the Inspector refreshes on it; prop edits and drags do
         # not rebuild the Inspector, or typing would lose focus).
         self.on_selection_change = None
+        # Phase 7: called when the SELECTED widget's bounds change
+        # without a selection change (programmatic resize via
+        # set_prop / resize_to / set_bounds, or a handle drag). The
+        # Inspector refreshes only its geometry rows on it — a full
+        # rebuild would steal focus while typing in a row.
+        self.on_bounds_change = None
         self._last_selected_id = None
+        self._last_bounds = None
 
     # --- selection --------------------------------------------------------
     @property
@@ -254,10 +261,23 @@ class CanvasState:
         if self.on_change is not None:
             self.on_change()
         selected_id = self.project.selected_id
-        if selected_id != self._last_selected_id:
+        selection_changed = selected_id != self._last_selected_id
+        if selection_changed:
             self._last_selected_id = selected_id
             if self.on_selection_change is not None:
                 self.on_selection_change()
+        # Phase 7: bounds moved under the same selection — tell the
+        # Inspector to re-sync just its geometry rows. A selection
+        # change already rebuilt the rows, so it needs no hook.
+        bounds = None
+        if selected is not None:
+            bounds = (selected.x, selected.y,
+                      selected.width, selected.height)
+        if bounds != self._last_bounds:
+            self._last_bounds = bounds
+            if (not selection_changed and bounds is not None
+                    and self.on_bounds_change is not None):
+                self.on_bounds_change()
 
 
 class Canvas(Gtk.DrawingArea):

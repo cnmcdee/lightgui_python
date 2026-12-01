@@ -104,8 +104,13 @@ class DebuggerWindow:
         mid.pack2(self._build_inspect_pane(), True, False)
         vbox.pack_start(mid, True, True, 0)
 
-        vbox.pack_start(Gtk.Label(label="Output", xalign=0),
-                        False, False, 0)
+        # Phase 7: margins so the label cannot crowd the middle
+        # pane above it (it used to butt directly against it, under
+        # the old bottom-placed "Breakpoints" label).
+        self.output_label = Gtk.Label(label="Output", xalign=0)
+        self.output_label.set_margin_start(6)
+        self.output_label.set_margin_top(6)
+        vbox.pack_start(self.output_label, False, False, 0)
         self.output_view = Gtk.TextView()
         self.output_view.set_editable(False)
         self.output_view.set_monospace(True)
@@ -173,6 +178,13 @@ class DebuggerWindow:
         box.set_margin_start(4)
         box.set_margin_end(4)
 
+        # Phase 7: the pane label sits ABOVE its list (like "Locals"
+        # in the right pane). It used to sit below the list, directly
+        # above the "Output" label, and the two labels read as one
+        # cramped/overlapping block at the bottom-left.
+        self.bp_label = Gtk.Label(label="Breakpoints", xalign=0)
+        box.pack_start(self.bp_label, False, False, 0)
+
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         self.bp_entry = Gtk.Entry()
         self.bp_entry.set_placeholder_text("file.py:line")
@@ -222,8 +234,6 @@ class DebuggerWindow:
         scrolled.set_size_request(BP_PANE_MIN_WIDTH, -1)
         scrolled.add(tree)
         box.pack_start(scrolled, True, True, 0)
-        box.pack_start(Gtk.Label(label="Breakpoints", xalign=0),
-                       False, False, 0)
         return box
 
     def _build_inspect_pane(self):

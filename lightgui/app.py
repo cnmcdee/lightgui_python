@@ -84,6 +84,10 @@ class Application:
             on_status=self.set_status,
             on_change=self._on_content_change)
         self.canvas.state.on_selection_change = self.inspector.refresh
+        # Phase 7: a programmatic resize of the selected widget
+        # refreshes just the Inspector geometry rows (no rebuild).
+        self.canvas.state.on_bounds_change = \
+            self.inspector.refresh_geometry
         paned.pack1(self._build_palette_pane(), False, False)
         paned.pack2(self.canvas, True, False)
 

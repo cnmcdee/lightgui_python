@@ -390,6 +390,35 @@ class Inspector:
         """CanvasState selection callback — refresh the rows."""
         self.refresh()
 
+    def refresh_geometry(self):
+        """Sync just the four geometry spins to the selected widget's
+        current bounds (Phase 7). A programmatic resize (``set_prop``
+        / ``resize_to`` / ``set_bounds``) changes the widget without
+        changing the selection, so the full refresh — which only runs
+        on selection change — never saw it, and the spins lagged
+        until the next selection (canvas + status bar already showed
+        the new size). This updates the spin values in place under
+        the ``_syncing`` guard, so no row is rebuilt and focus is
+        never stolen; it is a no-op with nothing selected, and a
+        spin already showing the value is left alone (so an
+        Inspector edit of a spin does not fight itself)."""
+        widget = self.project.selected
+        if widget is None:
+            return
+        current = {"left": widget.x, "top": widget.y,
+                   "width": widget.width, "height": widget.height}
+        self._syncing = True
+        try:
+            for name in GEOMETRY_NAMES:
+                editor = self.rows.get(name)
+                if not isinstance(editor, Gtk.SpinButton):
+                    continue
+                value = float(current[name])
+                if editor.get_value() != value:
+                    editor.set_value(value)
+        finally:
+            self._syncing = False
+
     def _build_rows(self, specs, target):
         row = 0
         for tag, value in specs:
