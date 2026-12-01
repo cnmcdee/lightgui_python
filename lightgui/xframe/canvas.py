@@ -102,9 +102,16 @@ class CanvasState:
         self._changed()
 
     # --- placement / mutation ----------------------------------------------
+    def _wire(self, widget):
+        # Live-apply: a widget prop change notifies the canvas, which
+        # redraws (Widget.set_prop is state-only; the host redraws).
+        if widget is not None:
+            widget.on_change = self._changed
+
     def place(self, kind, x, y, width=None, height=None):
         widget = self.project.add_widget(kind, x, y, width, height)
         if widget is not None:
+            self._wire(widget)
             self.handles_on = False
             self._changed()
         return widget
@@ -172,6 +179,7 @@ class CanvasState:
                 max(x - self._pending_default_w() // 2, 0),
                 max(y - self._pending_default_h() // 2, 0))
             if placed is not None:
+                self._wire(placed)
                 self.handles_on = False
                 self._changed()
         return True
@@ -249,6 +257,8 @@ class Canvas(Gtk.DrawingArea):
         super().__init__()
         self.state = state if state is not None else CanvasState(project)
         self.state.on_change = self._on_state_change
+        for widget in self.state.project.widgets:
+            self.state._wire(widget)
         self.set_hexpand(True)
         self.set_vexpand(True)
         self.set_can_focus(True)
@@ -336,6 +346,7 @@ class Canvas(Gtk.DrawingArea):
         cr.restore()
         for widget in self.state.project.widgets:
             widget.draw(cr)
+            widget.dirty = False
         selected = self.state.selected
         if selected is not None:
             cr.save()

@@ -28,7 +28,9 @@ class ProjectModelTests(unittest.TestCase):
         project = Project()
         widget = project.add_widget("GtkButton", 10, 10)
         self.assertIs(project.selected, widget)
-        self.assertEqual(widget.get_prop("text"), "GtkButton_001")
+        # Phase 2: a Button's caption prop is "label" (SS2.1).
+        self.assertEqual(widget.get_prop("label"), "GtkButton_001")
+        self.assertEqual(widget.text, "GtkButton_001")
 
     def test_remove_clears_selection(self):
         project = Project()
@@ -62,7 +64,7 @@ class FdjTests(unittest.TestCase):
         project.title = "My App"
         project.add_widget("GtkButton", 10, 20)
         project.add_widget("GtkLabel", 200, 30, 180, 30)
-        project.widgets[1].set_prop("text", "Hello")
+        project.widgets[1].set_prop("label", "Hello")
         project.widgets[1].signals.append("clicked")
         loaded = Project.load_text(project.save_text())
         self.assertEqual(loaded.title, "My App")
@@ -70,7 +72,7 @@ class FdjTests(unittest.TestCase):
         self.assertEqual((loaded.win_width, loaded.win_height), (800, 600))
         self.assertEqual(len(loaded.widgets), 2)
         self.assertEqual(loaded.widgets[0].name, "GtkButton_001")
-        self.assertEqual(loaded.widgets[1].get_prop("text"), "Hello")
+        self.assertEqual(loaded.widgets[1].get_prop("label"), "Hello")
         self.assertEqual(loaded.widgets[1].signals, ["clicked"])
         self.assertEqual(loaded.save_text(), project.save_text())
 
@@ -88,10 +90,13 @@ class FdjTests(unittest.TestCase):
     def test_load_is_valid_json_with_sorted_props(self):
         project = Project()
         widget = project.add_widget("GtkButton", 0, 0)
-        widget.set_prop("zeta", "1")
-        widget.set_prop("alpha", "2")
+        # Phase 2: set_prop only accepts table props; the saved
+        # props dict is still sorted by key (seeded "label" included).
+        widget.set_prop("glyph", "1")
+        widget.set_prop("foreground", "red")
         data = json.loads(project.save_text())
-        self.assertEqual(list(data["widgets"][0]["props"]), ["alpha", "text", "zeta"])
+        self.assertEqual(list(data["widgets"][0]["props"]),
+                         ["foreground", "glyph", "label"])
 
     def test_load_rejects_bad_format_and_version(self):
         with self.assertRaises(ValueError):
@@ -141,9 +146,9 @@ class FdjTests(unittest.TestCase):
     def test_string_escaping_round_trip(self):
         project = Project()
         widget = project.add_widget("GtkLabel", 0, 0)
-        widget.set_prop("text", 'quote " backslash \\ newline\n tab\t')
+        widget.set_prop("label", 'quote " backslash \\ newline\n tab\t')
         loaded = Project.load_text(project.save_text())
-        self.assertEqual(loaded.widgets[0].get_prop("text"),
+        self.assertEqual(loaded.widgets[0].get_prop("label"),
                          'quote " backslash \\ newline\n tab\t')
 
 

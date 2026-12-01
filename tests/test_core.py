@@ -44,9 +44,11 @@ class WidgetStateTests(unittest.TestCase):
         self.assertEqual((self.widget.x, self.widget.y,
                           self.widget.width, self.widget.height),
                          (5, 6, 200, 40))
-        self.widget.set_prop("text", "Hello")
+        # Phase 2: set_prop validates against the property table;
+        # a Button's caption prop is "label" (proposal SS2.1).
+        self.widget.set_prop("label", "Hello")
         self.assertEqual(self.widget.text, "Hello")
-        self.assertEqual(self.widget.get_prop("text"), "Hello")
+        self.assertEqual(self.widget.get_prop("label"), "Hello")
 
     def test_set_bounds_clamps(self):
         self.widget.set_bounds(-10, -5, 5, 3)

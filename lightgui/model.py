@@ -98,10 +98,16 @@ class Project:
         self._next_id += 1
         self.widgets.append(widget)
         # Seed label/text to the instance name (Rust seed_defaults).
+        # The canonical caption prop differs per table ("text" for
+        # Button/Entry, "label" for CheckBox/RadioButton); kinds with
+        # neither (Calendar, Notebook, Window, ...) get no seed.
         if widget.archetype in ("Button", "Label", "Toggle", "Entry",
                                 "Container", "Dialog", "Display"):
             if "text" not in widget.props and "label" not in widget.props:
-                widget.set_prop("text", name)
+                text_prop = ("text" if "text" in widget.prop_names()
+                             else "label")
+                if text_prop in widget.prop_names():
+                    widget.set_prop(text_prop, name)
         self.select(widget.id)
         return widget
 

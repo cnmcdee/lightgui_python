@@ -36,10 +36,10 @@ EVENTS = ("OnClick", "OnChange", "OnKeyPress", "OnKeyDown", "OnKeyUp", "OnMouseD
 
 GENERIC_PROPS = (
     PropDef("name", "Str", "", 0, 0, (), (), "Name", False),
-    PropDef("left", "Int", "0", 0, 100000, (), (), "Left", False),
-    PropDef("top", "Int", "0", 0, 100000, (), (), "Top", False),
-    PropDef("width", "Int", "100", 10, 100000, (), (), "Width", False),
-    PropDef("height", "Int", "30", 10, 100000, (), (), "Height", False),
+    PropDef("left", "Int", "0", 0, 0, (), (), "Left", False),
+    PropDef("top", "Int", "0", 0, 0, (), (), "Top", False),
+    PropDef("width", "Int", "100", 0, 0, (), (), "Width", False),
+    PropDef("height", "Int", "30", 0, 0, (), (), "Height", False),
     PropDef("background", "Color", "", 0, 0, (), (), "Color", False),
     PropDef("foreground", "Color", "", 0, 0, (), (), "Font.Color", False),
     PropDef("border-width", "Int", "0", 0, 100, (), (), "Border.Width", False),

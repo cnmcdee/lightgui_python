@@ -501,13 +501,13 @@ def main():
         {"name": "name", "kind": "Str", "default": "", "lo": 0.0,
          "hi": 0.0, "labels": None, "values": None},
         {"name": "left", "kind": "Int", "default": "0", "lo": 0.0,
-         "hi": 100000.0, "labels": None, "values": None},
+         "hi": 0.0, "labels": None, "values": None},
         {"name": "top", "kind": "Int", "default": "0", "lo": 0.0,
-         "hi": 100000.0, "labels": None, "values": None},
-        {"name": "width", "kind": "Int", "default": "100", "lo": 10.0,
-         "hi": 100000.0, "labels": None, "values": None},
-        {"name": "height", "kind": "Int", "default": "30", "lo": 10.0,
-         "hi": 100000.0, "labels": None, "values": None},
+         "hi": 0.0, "labels": None, "values": None},
+        {"name": "width", "kind": "Int", "default": "100", "lo": 0.0,
+         "hi": 0.0, "labels": None, "values": None},
+        {"name": "height", "kind": "Int", "default": "30", "lo": 0.0,
+         "hi": 0.0, "labels": None, "values": None},
     ]
     generic.extend(tables["common"])
     for name, kind, default, lo, hi, labels in GENERIC_EXTRAS:
