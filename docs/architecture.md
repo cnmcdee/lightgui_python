@@ -67,7 +67,7 @@ screenshots before the next started, each committed + pushed as it landed
    smoke tests, anchor + short-plot guards, 14/16-segment maps and
    geometry verbatim from C.
 7. **Polish + verification + README + screenshots** (`6eabe93`, `c8263b2`,
-   …) — debugger pane labels moved above their lists (the bottom-placed
+   `7513673`, `4f1e907` (plus this file's final touch-up)) — debugger pane labels moved above their lists (the bottom-placed
    "Breakpoints" label had crowded the "Output" label); Inspector
    geometry rows refresh on programmatic resize via a bounds-change
    hook; README + this file brought up to date; fresh screenshots;
