@@ -59,6 +59,7 @@ class Application:
         self._saved_snapshot = self.project.save_text()
         self.generated_path = None
         self._run_console = None
+        self.debugger_window = None  # Phase 5: lazy DebuggerWindow
 
         self.window = Gtk.Window(title="LightGUI — Python/GTK")
         self.window.set_default_size(1280, 800)
@@ -146,6 +147,35 @@ class Application:
         self._inspector_menu_item.connect(
             "toggled", lambda _i: self.inspector.toggle())
         view_menu.append(self._inspector_menu_item)
+
+        debug_menu = Gtk.Menu()
+        debug_item = Gtk.MenuItem(label="Debug")
+        debug_item.set_submenu(debug_menu)
+        menubar.append(debug_item)
+        for label, callback in (
+                ("Start Debugging", self.do_debug_start),
+                ("Toggle Breakpoint", self.do_debug_toggle_breakpoint),
+                (None, None),
+                ("Step Into", self.do_debug_step_into),
+                ("Step Over", self.do_debug_step_over),
+                ("Step Out", self.do_debug_step_out),
+                ("Continue", self.do_debug_continue),
+                ("Stop", self.do_debug_stop)):
+            if label is None:
+                debug_menu.append(Gtk.SeparatorMenuItem())
+                continue
+            item = Gtk.MenuItem(label=label)
+            item.connect("activate", lambda _i, cb=callback: cb())
+            debug_menu.append(item)
+
+        tools_menu = Gtk.Menu()
+        tools_item = Gtk.MenuItem(label="Tools")
+        tools_item.set_submenu(tools_menu)
+        menubar.append(tools_item)
+        install_item = Gtk.MenuItem(label="Install Libraries\u2026")
+        install_item.connect("activate",
+                             lambda _i: self.do_install_libraries())
+        tools_menu.append(install_item)
 
         help_menu = Gtk.Menu()
         help_item = Gtk.MenuItem(label="Help")
@@ -420,6 +450,107 @@ class Application:
         console.run_command([sys.executable, path])
         self.set_status("Running %s" % path)
 
+    # --- Debugger (Phase 5) -----------------------------------------------------------
+    def open_debugger(self):
+        """Create (once) and show the debugger window, targeting the
+        generated script. The window owns the pdb session."""
+        if self.debugger_window is None:
+            from lightgui.debugger_ui import DebuggerWindow
+            self.debugger_window = DebuggerWindow(
+                parent=self.window,
+                target=self._ensure_generated(),
+                on_status=self.set_status,
+                on_stop_location=self._on_debug_stop_location)
+        else:
+            self.debugger_window.set_target(self._ensure_generated())
+        self.debugger_window.show()
+        return self.debugger_window
+
+    def _debugger(self):
+        """Debugger window, opened if needed (target = generated
+        script)."""
+        return self.open_debugger()
+
+    def do_debug_start(self):
+        window = self.open_debugger()
+        window._on_run()
+
+    def _current_code_location(self):
+        """(file_path, 1-based line) at the cursor in the current
+        Code tab, or None when there is no usable tab."""
+        view = self.code_window.current_view()
+        if view is None or not view.file_path:
+            return None
+        mark = view.buffer.get_insert()
+        line = view.buffer.get_iter_at_mark(mark).get_line() + 1
+        return view.file_path, line
+
+    def do_debug_toggle_breakpoint(self):
+        location = self._current_code_location()
+        if location is None:
+            self.set_status("Toggle Breakpoint needs the cursor in "
+                            "a saved Code tab - Generate first")
+            return
+        path, line = location
+        window = self._debugger()
+        now_set = window.toggle_breakpoint(path, line)
+        self.set_status("Breakpoint %s at %s:%d"
+                        % ("set" if now_set else "cleared", path, line))
+
+    def do_debug_step_into(self):
+        self._debugger()._on_step_into()
+
+    def do_debug_step_over(self):
+        self._debugger()._on_step_over()
+
+    def do_debug_step_out(self):
+        self._debugger()._on_step_out()
+
+    def do_debug_continue(self):
+        self._debugger()._on_continue()
+
+    def do_debug_stop(self):
+        if self.debugger_window is not None:
+            self.debugger_window._on_stop()
+
+    def _on_debug_stop_location(self, file, line):
+        """Scroll the Code window to the stopped line (debugger poll
+        callback). Only for files the Code window knows: the
+        generated script or an open tab."""
+        view = None
+        for candidate in self.code_window.views():
+            if candidate.file_path == file:
+                view = candidate
+                break
+        if view is None:
+            if self.generated_path and file == self.generated_path:
+                self.refresh_code_view(force=True)
+                view = self.code_window.generated_view
+            else:
+                return
+        if view is None:
+            return
+        self.code_window.show()
+        self._sync_code_menu_item()
+        page = self.code_window.notebook.page_num(view)
+        if page >= 0:
+            self.code_window.notebook.set_current_page(page)
+        line0 = max(0, min(line - 1, view.buffer.get_line_count() - 1))
+        cursor = view.buffer.get_iter_at_line(line0)
+        view.buffer.place_cursor(cursor)
+        view.view.scroll_to_iter(cursor, 0.0, True, 0.0, 0.5)
+        self.set_status("Stopped at %s:%d" % (file, line))
+
+    def _close_debugger(self):
+        if self.debugger_window is not None:
+            self.debugger_window.destroy()
+            self.debugger_window = None
+
+    # --- Install Libraries (Phase 5) --------------------------------------------------
+    def do_install_libraries(self):
+        from lightgui import install_libs
+        install_libs.show_install_libraries_dialog(self.window)
+
     # --- Code window ---------------------------------------------------------------
     def _sync_code_menu_item(self):
         if getattr(self, "_code_menu_item", None) is not None:
@@ -456,6 +587,7 @@ class Application:
     def do_quit(self):
         if not self.project_file.confirm_discard(self.window):
             return
+        self._close_debugger()
         Gtk.main_quit()
 
     def _on_window_delete(self, _window, _event):
