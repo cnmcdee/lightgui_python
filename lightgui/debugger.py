@@ -42,8 +42,10 @@ each of them (the UI half is in debugger_ui.py):
    SIGTERM then SIGKILL to the whole process group, and the child
    is always reaped.
 5. Run from Stopped/Exited ignores Target — ``run()``/``restart()``
-   always restart with the *current* stored target and re-apply
-   every breakpoint; there is no stale-target path.
+   restart with the *stored* target by design; the UI
+   (debugger_ui.py) compares the Target/Args entries with the
+   stored ones and calls ``start()`` when they differ, so a changed
+   entry is honoured and there is no stale-target path.
 6. break-on-main temp breakpoint persisted — there are no temp
    breakpoints at all: ``stop_on_entry`` uses pdb's natural first
    stop (no breakpoint is created), and ``break_on_main`` is a
@@ -51,7 +53,10 @@ each of them (the UI half is in debugger_ui.py):
 7. Watch clicks open a search popup — the UI disables TreeView
    search on the watch/locals trees and uses no SearchEntry.
 8. Enabled-checkbox toggles ignored — the UI applies the toggle to
-   the session first, then updates the store row directly.
+   the session first, then updates the store row directly. Staged
+   rows share id 0, so the toggle/remove/edit look the row up by
+   (id, location), not id alone — otherwise the change lands on
+   the first staged breakpoint instead of the clicked row.
 """
 
 import ast
@@ -745,11 +750,33 @@ class PdbSession:
                 return bp
         return None
 
-    def remove_breakpoint(self, bp_id):
-        """Remove breakpoint *bp_id* (live or staged). Returns False
+    def _find_bp(self, bp_id, location=None):
+        """Breakpoint by pdb id. Staged breakpoints share id 0, so
+        when *location* is given an id-0 lookup also matches the
+        location — otherwise a toggle/remove/edit on one staged row
+        would hit the first staged breakpoint instead (bug 8's
+        staged-row variant: the store row flips, but the session
+        flag lands on the wrong breakpoint and a later refresh shows
+        the wrong row unchecked)."""
+        for bp in self._breakpoints:
+            if bp.id != bp_id:
+                continue
+            if bp_id == 0 and location is not None \
+                    and bp.location != location:
+                continue
+            return bp
+        return None
+
+    def find_breakpoint_by_id(self, bp_id, location=None):
+        """Public form of _find_bp (the UI looks rows up by the
+        (id, location) pair it shows)."""
+        return self._find_bp(bp_id, location)
+
+    def remove_breakpoint(self, bp_id, location=None):
+        """Remove breakpoint *bp_id* (live or staged). *location*
+        disambiguates staged rows, which share id 0. Returns False
         when the id is unknown."""
-        bp = next((b for b in self._breakpoints if b.id == bp_id),
-                  None)
+        bp = self._find_bp(bp_id, location)
         if bp is None:
             # Staged breakpoints have id 0; match by object identity
             # is handled by remove_staged_breakpoint().
@@ -798,12 +825,12 @@ class PdbSession:
                 lines.append(bp.line)
         return sorted(lines)
 
-    def enable_breakpoint(self, bp_id, enable):
+    def enable_breakpoint(self, bp_id, enable, location=None):
         """Enable/disable breakpoint *bp_id*. Live: pdb
         enable/disable; staged: the flag is stored and applied on
-        insert. Returns False when the id is unknown."""
-        bp = next((b for b in self._breakpoints if b.id == bp_id),
-                  None)
+        insert. *location* disambiguates staged rows, which share
+        id 0 (see _find_bp). Returns False when the id is unknown."""
+        bp = self._find_bp(bp_id, location)
         if bp is None:
             if bp_id == 0:
                 return False

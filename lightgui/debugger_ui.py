@@ -27,8 +27,11 @@ debugger.py):
    degrades to Continue at module level.
 4. Stop times out on a GUI app — session.stop() kills the process
    group; the Stop button just calls it.
-5. Run from Stopped/Exited ignores Target — Run always restarts
-   with the current target entry / stored target.
+5. Run from Stopped/Exited ignores Target — Run re-reads the Target
+   and Args entries on every press: if either changed since the
+   session started, it starts the new target (session.start);
+   otherwise it re-runs the stored one (session.run). There is no
+   stale-target path.
 6. break-on-main temp breakpoint persisted — no temp breakpoints
    exist (see debugger.py).
 7. Watch clicks open a search popup — the watch and locals trees
@@ -37,7 +40,10 @@ debugger.py):
    select it.
 8. Enabled-checkbox toggles ignored — the toggle handler applies
    the change to the session FIRST and then updates the store row
-   directly; the row is never rebuilt under it.
+   directly; the row is never rebuilt under it. Staged rows share
+   id 0, so the toggle/remove/edit look the row up by
+   (id, location), not id alone — otherwise the change lands on
+   the first staged breakpoint instead of the clicked row.
 """
 
 import os
@@ -73,6 +79,7 @@ class DebuggerWindow:
         # can scroll the Code window to the stopped line.
         self.on_stop_location = on_stop_location
         self._selected_bp_id = None
+        self._selected_bp_location = None
         self._output_shown = 0
         self._last_stop_seq = 0
         self._poll_id = None
@@ -374,12 +381,23 @@ class DebuggerWindow:
                 self._status("Stopped at entry — %s"
                              % self._frame_text())
         else:
-            # Bug 5: Run from Stopped/Exited restarts with the
-            # CURRENT target (session.run re-uses the stored one).
+            # Bug 5: Run from Stopped/Exited honours the CURRENT
+            # Target/Args entries, not just the stored target. If
+            # the user edited either field, start that target
+            # instead of re-running the loaded executable (the C
+            # bug: Run silently re-ran the old program).
+            target = self.get_target()
+            args = self.args_entry.get_text()
             self._output_shown = 0
             self.output_buffer.set_text("")
             self.session.clear_output()
-            if not self.session.run():
+            if target and (os.path.abspath(target)
+                           != self.session.script_path
+                           or args != self.session.args):
+                ok = self.session.start(target, args)
+            else:
+                ok = self.session.run()
+            if not ok:
                 self._status("Run failed: %s"
                              % self.session.last_error)
             else:
@@ -503,8 +521,10 @@ class DebuggerWindow:
         bp_id = self._selected_bp_id
         if bp_id is None:
             return
-        if self.session.remove_breakpoint(bp_id):
+        if self.session.remove_breakpoint(
+                bp_id, self._selected_bp_location):
             self._selected_bp_id = None
+            self._selected_bp_location = None
         else:
             self._status("Cannot remove breakpoint: %s"
                          % self.session.last_error)
@@ -515,8 +535,8 @@ class DebuggerWindow:
         bp_id = self._selected_bp_id
         if bp_id is None:
             return
-        bp = next((b for b in self.session.breakpoints()
-                   if b.id == bp_id), None)
+        bp = self.session.find_breakpoint_by_id(
+            bp_id, self._selected_bp_location)
         if bp is None:
             return
         dialog = Gtk.Dialog(title="Edit Breakpoint %d" % bp_id,
@@ -572,11 +592,15 @@ class DebuggerWindow:
     def _on_bp_toggled(self, _renderer, path):
         """Bug 8: apply the toggle to the session FIRST, then update
         the store row directly — never rebuild the model under the
-        click, so the toggle cannot be lost."""
+        click, so the toggle cannot be lost. The row's location is
+        passed too: staged rows share id 0, and without it the
+        toggle would land on the first staged breakpoint instead
+        of the clicked row."""
         tree_iter = self.bp_store.get_iter(path)
         bp_id = self.bp_store.get_value(tree_iter, 0)
+        location = self.bp_store.get_value(tree_iter, 2)
         current = self.bp_store.get_value(tree_iter, 1)
-        if self.session.enable_breakpoint(bp_id, not current):
+        if self.session.enable_breakpoint(bp_id, not current, location):
             self.bp_store.set_value(tree_iter, 1, not current)
         else:
             self._status("Cannot toggle breakpoint: %s"
@@ -586,8 +610,11 @@ class DebuggerWindow:
         _model, tree_iter = selection.get_selected()
         if tree_iter is None:
             self._selected_bp_id = None
+            self._selected_bp_location = None
         else:
             self._selected_bp_id = self.bp_store.get_value(tree_iter, 0)
+            self._selected_bp_location = self.bp_store.get_value(
+                tree_iter, 2)
         self._update_buttons()
 
     def _refresh_breakpoints(self):
@@ -616,12 +643,17 @@ class DebuggerWindow:
                 self.bp_store.append(row)
         for tree_iter in existing.values():
             self.bp_store.remove(tree_iter)
-        # Restore the selection by id (bug 2).
+        # Restore the selection by (id, location) (bug 2) — by id
+        # alone a staged row would re-select the first staged row,
+        # since staged rows share id 0.
         if self._selected_bp_id is not None:
             tree_iter = self.bp_store.get_iter_first()
             while tree_iter is not None:
                 if self.bp_store.get_value(tree_iter, 0) \
-                        == self._selected_bp_id:
+                        == self._selected_bp_id \
+                        and (self._selected_bp_location is None
+                             or self.bp_store.get_value(tree_iter, 2)
+                             == self._selected_bp_location):
                     self.bp_tree.get_selection().select_iter(tree_iter)
                     break
                 tree_iter = self.bp_store.iter_next(tree_iter)

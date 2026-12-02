@@ -417,6 +417,63 @@ class DebuggerWindowTests(unittest.TestCase):
             self.win.bp_store.get_value(selected, 2),
             "%s:6" % self.script)
 
+    def test_run_from_stopped_uses_new_target(self):
+        # Bug 5: Run from Stopped must honour the Target entry, not
+        # silently re-run the stored script.
+        other = _write_script(self.tmp.name, "b.py", "print('B')\n")
+        self.win._on_run()  # Idle -> start self.script
+        self.assertEqual(self.win.session.state, "stopped")
+        self.win.target_entry.set_text(other)
+        self.win._on_run()
+        self.assertEqual(self.win.session.script_path,
+                         os.path.abspath(other))
+        # The new script actually runs: Continue past the entry stop
+        # prints B.
+        self.assertTrue(self.win.session.cont())
+        self.assertIn("B", self.win.session.target_output())
+
+    def test_staged_toggle_hits_the_right_row(self):
+        # Bug 8 (staged-row variant): staged breakpoints share id 0,
+        # so a toggle/remove must match by (id, location), not id
+        # alone — toggling the second row must not disable the first.
+        self.win.toggle_breakpoint(self.script, 6)
+        self.win.toggle_breakpoint(self.script, 7)
+        self.win._refresh_breakpoints()
+        path = None
+        tree_iter = self.win.bp_store.get_iter_first()
+        while tree_iter is not None:
+            if self.win.bp_store.get_value(tree_iter, 2) == \
+                    "%s:7" % self.script:
+                path = self.win.bp_store.get_path(tree_iter)
+                break
+            tree_iter = self.win.bp_store.iter_next(tree_iter)
+        self.assertIsNotNone(path)
+        cell = self.win.bp_tree.get_columns()[0].get_cells()[0]
+        cell.emit("toggled", path.to_string())
+        by_loc = {b.location: b
+                  for b in self.win.session.breakpoints()}
+        self.assertFalse(by_loc["%s:7" % self.script].enabled)
+        self.assertTrue(by_loc["%s:6" % self.script].enabled)
+        # The store rows agree with the session.
+        rows = {}
+        tree_iter = self.win.bp_store.get_iter_first()
+        while tree_iter is not None:
+            rows[self.win.bp_store.get_value(tree_iter, 2)] = \
+                self.win.bp_store.get_value(tree_iter, 1)
+            tree_iter = self.win.bp_store.iter_next(tree_iter)
+        self.assertFalse(rows["%s:7" % self.script])
+        self.assertTrue(rows["%s:6" % self.script])
+        # Remove must also hit the selected row, not the first
+        # staged one.
+        self.win.bp_tree.get_selection().select_iter(
+            self.win.bp_store.get_iter(path))
+        self.win._on_bp_remove()
+        self.assertEqual(len(self.win.bp_store), 1)
+        self.assertEqual(
+            self.win.bp_store.get_value(
+                self.win.bp_store.get_iter_first(), 2),
+            "%s:6" % self.script)
+
 
 if __name__ == "__main__":
     unittest.main()
