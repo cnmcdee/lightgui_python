@@ -93,7 +93,7 @@ class Task3MinSizesTests(unittest.TestCase):
         "TCalendarDialog": (320, 280),
         "TColorDialog": (520, 300),
         "TFindDialog": (380, 260),
-        "TFontDialog": (320, 340),
+        "TFontDialog": (320, 420),
         "TOpenPictureDialog": (480, 240),
         "TPageSetupDialog": (320, 400),
         "TPrintDialog": (320, 300),

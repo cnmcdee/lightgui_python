@@ -532,7 +532,7 @@ PALETTE = (
     PaletteEntry(487, 'TFindDialog', 'T', 'Windows & Dialogs', 0, 380, 260, 'Dialog', 'FindDialog'),
     PaletteEntry(488, 'TFloatSpinEdit', 'T', 'Text & Entry', 4, 150, 36, 'Range', 'FloatSpinEdit'),
     PaletteEntry(489, 'TFlowPanel', 'T', 'Containers & Layout', 1, 200, 90, 'Container', 'FlowPanel'),
-    PaletteEntry(490, 'TFontDialog', 'T', 'Windows & Dialogs', 0, 320, 340, 'Dialog', 'FontDialog'),
+    PaletteEntry(490, 'TFontDialog', 'T', 'Windows & Dialogs', 0, 320, 420, 'Dialog', 'FontDialog'),
     PaletteEntry(491, 'TForm', 'T', 'Windows & Dialogs', 0, 300, 220, 'Container', 'Form'),
     PaletteEntry(492, 'TFrame', 'T', 'Containers & Layout', 1, 200, 90, 'Container', 'Frame'),
     PaletteEntry(493, 'TGroupBox', 'T', 'Containers & Layout', 1, 200, 90, 'Container', 'GroupBox'),
