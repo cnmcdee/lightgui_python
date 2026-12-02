@@ -114,6 +114,7 @@ tests/              unittest suites, one file per module area
 tools/              property-table generators (gen_props.py, gen_props_phase6.py)
 docs/
   architecture.md   design decisions, phase plan, final module layout
+  stock-charts-data.md  stock charts: data model, CSV format, set_series/load_csv API
 screenshots/        fresh Xvfb screenshots of the current UI
 ```
 

@@ -10,8 +10,28 @@ Demo data: every chart renders from ``demo_series()``, an exact port
 of C ``xframe::make_seeded_series(250)`` (StockData.h) -- a
 deterministic xorshift64* random walk starting at 100.0 -- so chart
 colours are visible in the designer without series data, like C
-(seeds 250). ``set_series`` is a data source, not a scalar prop, so
-it has no Inspector row (the C generator SKIPs it).
+(seeds 250).
+
+Feeding real data: each widget holds up to three series slots
+(primary + two extra for the multi-symbol charts) via
+``StockWidget.set_series(bars, which=1)`` -- the Python port of C
+``set_series`` -- plus ``get_series``, ``add_point``, ``clear`` /
+``populate`` and ``load_csv``. ``load_csv`` reads a
+``date,open,high,low,close,volume`` file with the stdlib ``csv``
+module (see ``docs/stock-charts-data.md`` for the format spec).
+``set_series`` is a data source, not a scalar prop, so it has no
+Inspector row (the C generator SKIPs it). Series data is runtime
+state only: it is NOT saved in .fdj files, so a project reloaded in
+the designer shows the demo series again until the generated program
+loads its data.
+
+Template data, per widget: the primary series is ``DEMO_SERIES``
+(250 bars, seed 42); the multi-symbol charts also use
+``DEMO_SERIES_2`` (seed 43) and ``DEMO_SERIES_3`` (seed 44) as their
+second/third symbols. Derived series (Heikin-Ashi, Renko, VWAP, OBV,
+A/D, Money Flow, correlation, indexed, ratio, spread) are rebuilt
+from whatever series the widget currently holds, exactly as C
+``set_series`` rebuilds them.
 
 Short-plot guard (the Rust plot.rs:250 clamp class): Rust clamps a
 marker y into ``[area.y + 8, area.y + area.h - 8]``; when the plot is
@@ -35,6 +55,8 @@ Other tools draw a centred default when they have 0 anchors so the
 widget still reads as its kind in the palette.
 """
 
+import csv
+import datetime
 import math
 
 from lightgui.xframe.core import (
@@ -107,6 +129,232 @@ def demo_series(n=_DEMO_N, seed=42):
 DEMO_SERIES = demo_series()
 DEMO_SERIES_2 = demo_series(seed=43)
 DEMO_SERIES_3 = demo_series(seed=44)
+_DEMO_BY_SLOT = (DEMO_SERIES, DEMO_SERIES_2, DEMO_SERIES_3)
+
+# --- CSV loading -----------------------------------------------------------
+# Format: date,open,high,low,close,volume -- one bar per row. The
+# header row is optional (auto-detected); with a header, columns are
+# matched by name (order-independent, extra columns ignored), without
+# one they are positional. The date is parsed and validated but NOT
+# stored: bars are (open, high, low, close, volume) 5-tuples, the same
+# model demo_series() returns, and the x-axis plots bar index, not
+# dates (like the C demo, whose axis is also index-based).
+
+_CSV_COLUMNS = ("date", "open", "high", "low", "close", "volume")
+_CSV_ALIASES = {
+    "date": ("date", "timestamp", "time", "datetime"),
+    "open": ("open", "o"),
+    "high": ("high", "h"),
+    "low": ("low", "l"),
+    "close": ("close", "c"),
+    "volume": ("volume", "vol", "v"),
+}
+_CSV_DATE_FORMATS = (
+    "%Y-%m-%d", "%Y/%m/%d", "%d-%m-%Y", "%Y-%m-%d %H:%M:%S",
+    "%Y-%m-%dT%H:%M:%S",
+)
+
+
+def _parse_csv_date(text, row_no):
+    """Parse a CSV date cell; raises ValueError naming the row."""
+    text = text.strip()
+    if not text:
+        raise ValueError("CSV row %d: empty date" % row_no)
+    try:  # epoch seconds (int or float, e.g. 1767225600)
+        epoch = float(text)
+        if 946684800 <= epoch <= 4102444800:  # 2000-01-01 .. 2100-01-01
+            return datetime.datetime.fromtimestamp(
+                epoch, datetime.timezone.utc)
+    except (ValueError, OverflowError, OSError):
+        pass
+    for fmt in _CSV_DATE_FORMATS:
+        try:
+            return datetime.datetime.strptime(text, fmt)
+        except ValueError:
+            continue
+    raise ValueError(
+        "CSV row %d: unparsable date %r (expected YYYY-MM-DD, "
+        "YYYY/MM/DD, DD-MM-YYYY, an ISO datetime, or epoch seconds)"
+        % (row_no, text))
+
+
+def _parse_csv_float(text, row_no, column):
+    try:
+        return float(text)
+    except (TypeError, ValueError):
+        raise ValueError("CSV row %d: %s is not a number: %r"
+                         % (row_no, column, text))
+
+
+def _check_bar(bar, row_no):
+    """Validate one (open, high, low, close, volume) bar."""
+    open_v, high, low, close, volume = bar
+    if high < max(open_v, close):
+        raise ValueError(
+            "CSV row %d: high %.2f is below open/close (%.2f/%.2f) -- "
+            "check the column order" % (row_no, high, open_v, close))
+    if low > min(open_v, close):
+        raise ValueError(
+            "CSV row %d: low %.2f is above open/close (%.2f/%.2f) -- "
+            "check the column order" % (row_no, low, open_v, close))
+    if volume < 0:
+        raise ValueError("CSV row %d: negative volume %.2f"
+                         % (row_no, volume))
+    return bar
+
+
+def _validate_bars(bars, what="series"):
+    """Normalise *bars* to a list of float (o, h, l, c, v) tuples.
+
+    Accepts 5-tuples/lists of numbers, or dicts with open/high/low/
+    close/volume keys. Raises ValueError on a malformed bar.
+    """
+    if bars is None:
+        return None
+    out = []
+    for i, bar in enumerate(bars):
+        if isinstance(bar, dict):
+            try:
+                vals = tuple(float(bar[k]) for k in
+                             ("open", "high", "low", "close", "volume"))
+            except (KeyError, TypeError, ValueError):
+                raise ValueError(
+                    "%s bar %d: need open/high/low/close/volume, got %r"
+                    % (what, i, bar))
+        else:
+            try:
+                vals = tuple(float(v) for v in bar)
+            except (TypeError, ValueError):
+                raise ValueError(
+                    "%s bar %d: need 5 numbers, got %r" % (what, i, bar))
+            if len(vals) != 5:
+                raise ValueError(
+                    "%s bar %d: need 5 numbers, got %d"
+                    % (what, i, len(vals)))
+        out.append(_check_bar(vals, i + 1))
+    return out
+
+
+def _header_map(first_row):
+    """Column-name -> index for a header row, or None if not a header.
+
+    A row counts as a header when its cells (lowercased, stripped)
+    cover every required column by name/alias. Unknown extra cells
+    (e.g. Adj Close) are ignored.
+    """
+    cells = [str(c).strip().lower() for c in first_row]
+    mapping = {}
+    for column, aliases in _CSV_ALIASES.items():
+        for alias in aliases:
+            if alias in cells:
+                mapping[column] = cells.index(alias)
+                break
+        else:
+            return None
+    return mapping
+
+
+def load_csv(source):
+    """Load OHLCV bars from a CSV file.
+
+    *source* is a path (str / os.PathLike) or a file-like object
+    opened for text. Returns a list of (open, high, low, close,
+    volume) float tuples, in file order.
+
+    Expected columns: ``date,open,high,low,close,volume``. A header
+    row is optional: when the first row names the columns (matched
+    case-insensitively, aliases ``timestamp``/``time`` for date,
+    ``o``/``h``/``l``/``c``/``vol``/``v`` accepted) the columns are
+    read by name in any order and extra columns are ignored;
+    otherwise the row must have exactly those six columns in order.
+    Dates accept ``YYYY-MM-DD``, ``YYYY/MM/DD``, ``DD-MM-YYYY``, an
+    ISO datetime, or epoch seconds; the date is validated but not
+    stored (bars carry no timestamp, and the x-axis is bar index).
+    Raises ValueError naming the offending row on bad data, and
+    ValueError when the file has no data rows.
+    """
+    close_after = False
+    if hasattr(source, "read"):
+        handle = source
+    else:
+        handle = open(source, "r", encoding="utf-8-sig", newline="")
+        close_after = True
+    try:
+        rows = [r for r in csv.reader(handle)
+                if r and any(str(c).strip() for c in r)]
+    finally:
+        if close_after:
+            handle.close()
+    if not rows:
+        raise ValueError("CSV: no rows found")
+    mapping = _header_map(rows[0])
+    if mapping is None:
+        # A first row that names *some* columns but not all of them is
+        # a broken header, not data -- say so instead of failing on
+        # "open is not a number: 'open'".
+        first_cells = {str(c).strip().lower() for c in rows[0]}
+        known = {a for aliases in _CSV_ALIASES.values() for a in aliases}
+        if first_cells & known:
+            missing = [c for c in _CSV_COLUMNS
+                       if not (set(_CSV_ALIASES[c]) & first_cells)]
+            raise ValueError(
+                "CSV header names only some columns; missing: %s"
+                % ", ".join(missing))
+        for i, r in enumerate(rows):
+            if len(r) != 6:
+                raise ValueError(
+                    "CSV row %d: expected 6 columns "
+                    "(date,open,high,low,close,volume), got %d"
+                    % (i + 1, len(r)))
+    data_rows = rows[1:] if mapping is not None else rows
+    bars = []
+    for offset, row in enumerate(data_rows):
+        row_no = offset + (2 if mapping is not None else 1)
+        if mapping is not None:
+            try:
+                cells = {c: row[mapping[c]] for c in _CSV_COLUMNS}
+            except IndexError:
+                raise ValueError(
+                    "CSV row %d: short row, expected %d columns, got %d"
+                    % (row_no, max(mapping.values()) + 1, len(row)))
+        else:
+            cells = dict(zip(_CSV_COLUMNS, row))
+        _parse_csv_date(cells["date"], row_no)
+        bar = tuple(_parse_csv_float(cells[c], row_no, c)
+                    for c in ("open", "high", "low", "close", "volume"))
+        bars.append(_check_bar(bar, row_no))
+    if not bars:
+        raise ValueError("CSV: no data rows found")
+    return bars
+
+
+def _bars(widget, which=1):
+    """The OHLCV bars a draw function should plot for *widget*.
+
+    Slot *which* (1, 2 or 3): the widget's own series when one was
+    set with ``set_series`` (an empty list stays empty -- a cleared
+    widget draws the no-data placeholder), else the built-in demo
+    series for that slot (``DEMO_SERIES`` / ``_2`` / ``_3``).
+    """
+    if not 1 <= which <= 3:
+        raise ValueError("series slot must be 1, 2 or 3, got %r" % (which,))
+    own = getattr(widget, "_series", None) or (None, None, None)
+    if own[which - 1] is not None:
+        return own[which - 1]
+    return _DEMO_BY_SLOT[which - 1]
+
+
+# Kinds that plot two or three series (primary + extras); used by
+# StockWidget._draw to show the no-data placeholder when any series
+# a kind needs is empty.
+_MULTI_KINDS = frozenset((
+    "CorrelationView", "IndexedComparison", "MultiSymbolChart",
+    "OverlayChart", "RatioChart", "RelativePerformance",
+    "SectorComparison", "SpreadChart",
+))
+_THREE_SERIES_KINDS = frozenset((
+    "MultiSymbolChart", "RelativePerformance", "SectorComparison",
+))
 
 # Palette kinds (stock.py covers the 37 Stock* registry names).
 STOCK_KINDS = frozenset((
@@ -456,7 +704,7 @@ def _line_through(cr, plot, b0, p0, b1, p1, rgb, width=2.0, dashed=False):
 
 
 # --- chart kinds -------------------------------------------------------------
-# Each _draw_<kind> takes (cr, widget); the series is DEMO_SERIES
+# Each _draw_<kind> takes (cr, widget); the series is _bars(widget)
 # unless noted. Derived series (Heikin-Ashi, Renko, VWAP, OBV, ...)
 # are rebuilt from the demo bars, like C set_series does.
 
@@ -490,21 +738,21 @@ def _line_chart_base(cr, widget, values, line_rgb=None):
 
 
 def _draw_candlestick(cr, widget):
-    plot, i0, i1 = _chart_base(cr, widget, DEMO_SERIES)
+    plot, i0, i1 = _chart_base(cr, widget, _bars(widget))
     if plot is None:
         return
-    _draw_candles(cr, widget, plot, DEMO_SERIES, i0, i1)
+    _draw_candles(cr, widget, plot, _bars(widget), i0, i1)
     _draw_x_axis(cr, widget, plot)
-    _draw_title(cr, widget, plot, _fmt(DEMO_SERIES[-1][3]))
+    _draw_title(cr, widget, plot, _fmt(_bars(widget)[-1][3]))
 
 
 def _draw_hollow(cr, widget):
-    plot, i0, i1 = _chart_base(cr, widget, DEMO_SERIES)
+    plot, i0, i1 = _chart_base(cr, widget, _bars(widget))
     if plot is None:
         return
-    _draw_candles(cr, widget, plot, DEMO_SERIES, i0, i1, hollow=True)
+    _draw_candles(cr, widget, plot, _bars(widget), i0, i1, hollow=True)
     _draw_x_axis(cr, widget, plot)
-    _draw_title(cr, widget, plot, _fmt(DEMO_SERIES[-1][3]))
+    _draw_title(cr, widget, plot, _fmt(_bars(widget)[-1][3]))
 
 
 def _heikin_ashi(bars):
@@ -521,7 +769,7 @@ def _heikin_ashi(bars):
 
 
 def _draw_heikin_ashi(cr, widget):
-    bars = _heikin_ashi(DEMO_SERIES)
+    bars = _heikin_ashi(_bars(widget))
     plot, i0, i1 = _chart_base(cr, widget, bars)
     if plot is None:
         return
@@ -531,34 +779,34 @@ def _draw_heikin_ashi(cr, widget):
 
 
 def _draw_ohlc(cr, widget):
-    plot, i0, i1 = _chart_base(cr, widget, DEMO_SERIES)
+    plot, i0, i1 = _chart_base(cr, widget, _bars(widget))
     if plot is None:
         return
-    _draw_ohlc_bars(cr, widget, plot, DEMO_SERIES, i0, i1)
+    _draw_ohlc_bars(cr, widget, plot, _bars(widget), i0, i1)
     _draw_x_axis(cr, widget, plot)
-    _draw_title(cr, widget, plot, _fmt(DEMO_SERIES[-1][3]))
+    _draw_title(cr, widget, plot, _fmt(_bars(widget)[-1][3]))
 
 
 def _draw_line(cr, widget):
-    plot, i0, i1 = _chart_base(cr, widget, DEMO_SERIES)
+    plot, i0, i1 = _chart_base(cr, widget, _bars(widget))
     if plot is None:
         return
     line = _color(widget, "line-color", LINE_RGB)
     width = _prop_int(widget, "line-width", 2)
-    _draw_line_values(cr, plot, _closes(DEMO_SERIES), i0, i1, line,
+    _draw_line_values(cr, plot, _closes(_bars(widget)), i0, i1, line,
                       width)
     _draw_x_axis(cr, widget, plot)
-    _draw_title(cr, widget, plot, _fmt(DEMO_SERIES[-1][3]))
+    _draw_title(cr, widget, plot, _fmt(_bars(widget)[-1][3]))
 
 
 def _draw_area(cr, widget):
-    plot, i0, i1 = _chart_base(cr, widget, DEMO_SERIES)
+    plot, i0, i1 = _chart_base(cr, widget, _bars(widget))
     if plot is None:
         return
     line = _color(widget, "line-color", LINE_RGB)
     fill = _color(widget, "fill-color", (180 / 255, 210 / 255, 240 / 255))
     width = _prop_int(widget, "line-width", 2)
-    closes = _closes(DEMO_SERIES)
+    closes = _closes(_bars(widget))
     bottom = plot.py + plot.ph
     cr.save()
     _rgb(cr, fill, 0.55)
@@ -580,11 +828,11 @@ def _draw_area(cr, widget):
     cr.restore()
     _draw_line_values(cr, plot, closes, i0, i1, line, width)
     _draw_x_axis(cr, widget, plot)
-    _draw_title(cr, widget, plot, _fmt(DEMO_SERIES[-1][3]))
+    _draw_title(cr, widget, plot, _fmt(_bars(widget)[-1][3]))
 
 
 def _draw_baseline(cr, widget):
-    plot, i0, i1 = _chart_base(cr, widget, DEMO_SERIES)
+    plot, i0, i1 = _chart_base(cr, widget, _bars(widget))
     if plot is None:
         return
     baseline = _prop_float(widget, "baseline", 100.0)
@@ -595,7 +843,7 @@ def _draw_baseline(cr, widget):
     line = _color(widget, "line-color", LINE_RGB)
     base_rgb = _color(widget, "baseline-color",
                       (120 / 255, 120 / 255, 120 / 255))
-    closes = _closes(DEMO_SERIES)
+    closes = _closes(_bars(widget))
     base_y = plot.y(baseline)
     bottom = plot.py + plot.ph
     cr.save()
@@ -615,7 +863,7 @@ def _draw_baseline(cr, widget):
     _draw_line_values(cr, plot, closes, i0, i1, line,
                       _prop_int(widget, "line-width", 2))
     _draw_x_axis(cr, widget, plot)
-    _draw_title(cr, widget, plot, _fmt(DEMO_SERIES[-1][3]))
+    _draw_title(cr, widget, plot, _fmt(_bars(widget)[-1][3]))
 
 
 def _renko_bricks(bars, brick_size):
@@ -635,7 +883,7 @@ def _renko_bricks(bars, brick_size):
 
 def _draw_renko(cr, widget):
     brick_size = max(0.01, _prop_float(widget, "brick-size", 1.0))
-    bricks = _renko_bricks(DEMO_SERIES, brick_size)
+    bricks = _renko_bricks(_bars(widget), brick_size)
     _bg(cr, widget, (1.0, 1.0, 1.0), stroke=(0.55, 0.55, 0.55))
     frame = _frame(widget)
     if frame is None:
@@ -684,7 +932,7 @@ def _volume_values(bars):
 
 
 def _draw_volume_bars(cr, widget):
-    volumes = _volume_values(DEMO_SERIES)
+    volumes = _volume_values(_bars(widget))
     plot, i0, i1 = _line_chart_base(
         cr, widget, volumes, line_rgb=None)
     if plot is None:
@@ -700,7 +948,7 @@ def _draw_volume_bars(cr, widget):
         h = volumes[i] / vmax * plot.ph
         cx = plot.x(i)
         cr.save()
-        _rgb(cr, up if DEMO_SERIES[i][3] >= DEMO_SERIES[i][0] else down)
+        _rgb(cr, up if _bars(widget)[i][3] >= _bars(widget)[i][0] else down)
         cr.rectangle(cx - bw / 2, bottom - h, bw, h)
         cr.fill()
         cr.restore()
@@ -708,15 +956,15 @@ def _draw_volume_bars(cr, widget):
 
 
 def _draw_volume_candles(cr, widget):
-    plot, i0, i1 = _chart_base(cr, widget, DEMO_SERIES)
+    plot, i0, i1 = _chart_base(cr, widget, _bars(widget))
     if plot is None:
         return
     # Candles on the top 2/3, volume bars on the bottom 1/3.
     top_h = plot.ph * 2 / 3
     sub = _Plot(widget, (plot.px, plot.py, plot.pw, top_h),
                 plot.lo, plot.hi, plot.first, plot.count, plot.total)
-    _draw_candles(cr, widget, sub, DEMO_SERIES, i0, i1)
-    volumes = _volume_values(DEMO_SERIES)
+    _draw_candles(cr, widget, sub, _bars(widget), i0, i1)
+    volumes = _volume_values(_bars(widget))
     vmax = max(volumes[i0:i1], default=1.0) or 1.0
     up = _color(widget, "up-color", UP_RGB)
     down = _color(widget, "down-color", DOWN_RGB)
@@ -729,23 +977,23 @@ def _draw_volume_candles(cr, widget):
         h = volumes[i] / vmax * vol_h
         cx = plot.x(i)
         cr.save()
-        _rgb(cr, up if DEMO_SERIES[i][3] >= DEMO_SERIES[i][0] else down)
+        _rgb(cr, up if _bars(widget)[i][3] >= _bars(widget)[i][0] else down)
         cr.rectangle(cx - bw / 2, bottom - h, bw, h)
         cr.fill()
         cr.restore()
     _draw_x_axis(cr, widget, plot)
-    _draw_title(cr, widget, plot, _fmt(DEMO_SERIES[-1][3]))
+    _draw_title(cr, widget, plot, _fmt(_bars(widget)[-1][3]))
 
 
 def _draw_volume_profile(cr, widget):
-    plot, i0, i1 = _chart_base(cr, widget, DEMO_SERIES)
+    plot, i0, i1 = _chart_base(cr, widget, _bars(widget))
     if plot is None:
         return
-    _draw_candles(cr, widget, plot, DEMO_SERIES, i0, i1)
+    _draw_candles(cr, widget, plot, _bars(widget), i0, i1)
     bins = max(2, _prop_int(widget, "bins", 20))
     poc_rgb = _color(widget, "poc-color", DOWN_RGB)
     line = _color(widget, "line-color", LINE_RGB)
-    vis = DEMO_SERIES[i0:i1]
+    vis = _bars(widget)[i0:i1]
     if vis:
         lo = min(b[2] for b in vis)
         hi = max(b[1] for b in vis)
@@ -776,7 +1024,7 @@ def _draw_volume_profile(cr, widget):
         cr.stroke()
         cr.restore()
     _draw_x_axis(cr, widget, plot)
-    _draw_title(cr, widget, plot, _fmt(DEMO_SERIES[-1][3]))
+    _draw_title(cr, widget, plot, _fmt(_bars(widget)[-1][3]))
 
 
 def _vwap_values(bars):
@@ -792,8 +1040,8 @@ def _vwap_values(bars):
 
 
 def _draw_vwap(cr, widget):
-    values = _vwap_values(DEMO_SERIES)
-    closes = _closes(DEMO_SERIES)
+    values = _vwap_values(_bars(widget))
+    closes = _closes(_bars(widget))
     plot, i0, i1 = _line_chart_base(cr, widget, values, line_rgb=None)
     if plot is None:
         return
@@ -821,7 +1069,7 @@ def _obv_values(bars):
 
 def _draw_obv(cr, widget):
     line = _color(widget, "line-color", LINE_RGB)
-    plot, i0, i1 = _line_chart_base(cr, widget, _obv_values(DEMO_SERIES),
+    plot, i0, i1 = _line_chart_base(cr, widget, _obv_values(_bars(widget)),
                                     line_rgb=line)
     if plot is None:
         return
@@ -844,7 +1092,7 @@ def _accum_dist_values(bars):
 def _draw_accum_dist(cr, widget):
     line = _color(widget, "line-color", (0.0, 150 / 255, 0.0))
     plot, i0, i1 = _line_chart_base(
-        cr, widget, _accum_dist_values(DEMO_SERIES), line_rgb=line)
+        cr, widget, _accum_dist_values(_bars(widget)), line_rgb=line)
     if plot is None:
         return
     _draw_title(cr, widget, plot, "")
@@ -865,7 +1113,7 @@ def _money_flow_values(bars):
 
 
 def _draw_money_flow(cr, widget):
-    values = _money_flow_values(DEMO_SERIES)
+    values = _money_flow_values(_bars(widget))
     plot, i0, i1 = _line_chart_base(cr, widget, values, line_rgb=None)
     if plot is None:
         return
@@ -904,8 +1152,8 @@ def _rolling_corr(a, b, window):
 
 def _draw_correlation(cr, widget):
     window = max(2, _prop_int(widget, "window", 20))
-    values = _rolling_corr(_closes(DEMO_SERIES),
-                           _closes(DEMO_SERIES_2), window)
+    values = _rolling_corr(_closes(_bars(widget)),
+                           _closes(_bars(widget, 2)), window)
     plot, i0, i1 = _line_chart_base(cr, widget, values, line_rgb=None)
     if plot is None:
         return
@@ -937,10 +1185,10 @@ def _indexed(bars, base_value=100.0):
 
 def _draw_indexed(cr, widget):
     base = _prop_float(widget, "base-value", 100.0)
-    first, count = _view(widget, len(DEMO_SERIES))
+    first, count = _view(widget, len(_bars(widget)))
     i0, i1 = int(math.floor(first)), int(math.ceil(first + count))
-    series = [_indexed(DEMO_SERIES, base),
-              _indexed(DEMO_SERIES_2, base)]
+    series = [_indexed(_bars(widget), base),
+              _indexed(_bars(widget, 2), base)]
     lo = min(min(s[i0:i1]) for s in series)
     hi = max(max(s[i0:i1]) for s in series)
     _bg(cr, widget, (1.0, 1.0, 1.0), stroke=(0.55, 0.55, 0.55))
@@ -951,7 +1199,7 @@ def _draw_indexed(cr, widget):
                rgb=(0.4, 0.4, 0.4), max_width=widget.width - 12)
         return
     plot = _Plot(widget, frame, lo - 1, hi + 1, first, count,
-                 len(DEMO_SERIES))
+                 len(_bars(widget)))
     _draw_grid(cr, widget, plot)
     base_rgb = _color(widget, "base-line-color",
                       (180 / 255, 180 / 255, 180 / 255))
@@ -972,10 +1220,10 @@ def _draw_indexed(cr, widget):
 
 
 def _draw_relative_perf(cr, widget):
-    first, count = _view(widget, len(DEMO_SERIES))
+    first, count = _view(widget, len(_bars(widget)))
     i0, i1 = int(math.floor(first)), int(math.ceil(first + count))
     series = []
-    for bars in (DEMO_SERIES, DEMO_SERIES_2, DEMO_SERIES_3):
+    for bars in (_bars(widget), _bars(widget, 2), _bars(widget, 3)):
         base = bars[0][3]
         series.append([(c - base) / base * 100.0
                        for c in _closes(bars)])
@@ -989,7 +1237,7 @@ def _draw_relative_perf(cr, widget):
                rgb=(0.4, 0.4, 0.4), max_width=widget.width - 12)
         return
     plot = _Plot(widget, frame, lo - 1, hi + 1, first, count,
-                 len(DEMO_SERIES))
+                 len(_bars(widget)))
     _draw_grid(cr, widget, plot)
     zero = _color(widget, "zero-line-color",
                   (180 / 255, 180 / 255, 180 / 255))
@@ -1010,7 +1258,7 @@ def _draw_relative_perf(cr, widget):
 
 
 def _draw_ratio(cr, widget):
-    a, b = _closes(DEMO_SERIES), _closes(DEMO_SERIES_2)
+    a, b = _closes(_bars(widget)), _closes(_bars(widget, 2))
     values = [x / y if y else 0.0 for x, y in zip(a, b)]
     line = _color(widget, "line-color", (120 / 255, 60 / 255, 180 / 255))
     plot, i0, i1 = _line_chart_base(cr, widget, values, line_rgb=line)
@@ -1020,7 +1268,7 @@ def _draw_ratio(cr, widget):
 
 
 def _draw_spread(cr, widget):
-    a, b = _closes(DEMO_SERIES), _closes(DEMO_SERIES_2)
+    a, b = _closes(_bars(widget)), _closes(_bars(widget, 2))
     values = [x - y for x, y in zip(a, b)]
     plot, i0, i1 = _line_chart_base(cr, widget, values, line_rgb=None)
     if plot is None:
@@ -1048,9 +1296,9 @@ def _draw_sector(cr, widget):
     for label in labels:
         if label not in seen:
             seen.append(label)
-    series = [_indexed(DEMO_SERIES), _indexed(DEMO_SERIES_2),
-              _indexed(DEMO_SERIES_3)]
-    first, count = _view(widget, len(DEMO_SERIES))
+    series = [_indexed(_bars(widget)), _indexed(_bars(widget, 2)),
+              _indexed(_bars(widget, 3))]
+    first, count = _view(widget, len(_bars(widget)))
     i0, i1 = int(math.floor(first)), int(math.ceil(first + count))
     lo = min(min(s[i0:i1]) for s in series)
     hi = max(max(s[i0:i1]) for s in series)
@@ -1062,7 +1310,7 @@ def _draw_sector(cr, widget):
                rgb=(0.4, 0.4, 0.4), max_width=widget.width - 12)
         return
     plot = _Plot(widget, frame, lo - 1, hi + 1, first, count,
-                 len(DEMO_SERIES))
+                 len(_bars(widget)))
     _draw_grid(cr, widget, plot)
     colours = (LINE_RGB, DOWN_RGB, (0.0, 150 / 255, 0.0))
     for values, rgb in zip(series, colours):
@@ -1082,9 +1330,9 @@ def _draw_sector(cr, widget):
 
 
 def _draw_multi_symbol(cr, widget):
-    series = [_indexed(DEMO_SERIES), _indexed(DEMO_SERIES_2),
-              _indexed(DEMO_SERIES_3)]
-    first, count = _view(widget, len(DEMO_SERIES))
+    series = [_indexed(_bars(widget)), _indexed(_bars(widget, 2)),
+              _indexed(_bars(widget, 3))]
+    first, count = _view(widget, len(_bars(widget)))
     i0, i1 = int(math.floor(first)), int(math.ceil(first + count))
     lo = min(min(s[i0:i1]) for s in series)
     hi = max(max(s[i0:i1]) for s in series)
@@ -1096,7 +1344,7 @@ def _draw_multi_symbol(cr, widget):
                rgb=(0.4, 0.4, 0.4), max_width=widget.width - 12)
         return
     plot = _Plot(widget, frame, lo - 1, hi + 1, first, count,
-                 len(DEMO_SERIES))
+                 len(_bars(widget)))
     _draw_grid(cr, widget, plot)
     for values, rgb in zip(series, (LINE_RGB, DOWN_RGB,
                                     (0.0, 150 / 255, 0.0))):
@@ -1106,10 +1354,10 @@ def _draw_multi_symbol(cr, widget):
 
 
 def _draw_overlay(cr, widget):
-    first, count = _view(widget, len(DEMO_SERIES))
+    first, count = _view(widget, len(_bars(widget)))
     i0, i1 = int(math.floor(first)), int(math.ceil(first + count))
-    main = _closes(DEMO_SERIES)
-    other = _closes(DEMO_SERIES_2)
+    main = _closes(_bars(widget))
+    other = _closes(_bars(widget, 2))
     lo = min(min(main[i0:i1]), min(other[i0:i1]))
     hi = max(max(main[i0:i1]), max(other[i0:i1]))
     _bg(cr, widget, (1.0, 1.0, 1.0), stroke=(0.55, 0.55, 0.55))
@@ -1120,7 +1368,7 @@ def _draw_overlay(cr, widget):
                rgb=(0.4, 0.4, 0.4), max_width=widget.width - 12)
         return
     plot = _Plot(widget, frame, lo - 1, hi + 1, first, count,
-                 len(DEMO_SERIES))
+                 len(_bars(widget)))
     _draw_grid(cr, widget, plot)
     _draw_line_values(cr, plot, main, i0, i1, LINE_RGB, 2.0)
     cr.save()
@@ -1146,8 +1394,10 @@ def _draw_overlay(cr, widget):
 def _draw_price(cr, widget):
     """Price label: big last close + day change (kind "Price")."""
     _bg(cr, widget, (1.0, 1.0, 1.0), stroke=(0.55, 0.55, 0.55))
-    last = DEMO_SERIES[-1][3]
-    prev = DEMO_SERIES[-2][3]
+    bars = _bars(widget)
+    last = bars[-1][3]
+    # A one-bar series has no previous close: show a flat change.
+    prev = bars[-2][3] if len(bars) >= 2 else last
     change = last - prev
     rgb = UP_RGB if change >= 0 else DOWN_RGB
     sign = "+" if change >= 0 else ""
@@ -1168,10 +1418,10 @@ def _draw_price(cr, widget):
 
 def _tool_base(cr, widget):
     """Candle background + plot for a tool; (plot, i0, i1)."""
-    plot, i0, i1 = _chart_base(cr, widget, DEMO_SERIES)
+    plot, i0, i1 = _chart_base(cr, widget, _bars(widget))
     if plot is None:
         return None, 0, 0
-    _draw_candles(cr, widget, plot, DEMO_SERIES, i0, i1)
+    _draw_candles(cr, widget, plot, _bars(widget), i0, i1)
     return plot, i0, i1
 
 
@@ -1202,7 +1452,7 @@ def _draw_trendline(cr, widget):
         cr.restore()
     else:
         _line_through(cr, plot, 0, plot.lo + (plot.hi - plot.lo) * 0.25,
-                      len(DEMO_SERIES) - 1,
+                      len(_bars(widget)) - 1,
                       plot.lo + (plot.hi - plot.lo) * 0.75, colour, width)
     _tool_finish(cr, widget, plot, anchors)
 
@@ -1233,7 +1483,7 @@ def _draw_vertical_line(cr, widget):
     anchors = _anchors(widget)
     colour = _color(widget, "color", (120 / 255, 60 / 255, 180 / 255))
     width = _prop_int(widget, "line-width", 2)
-    bar = anchors[0][0] if anchors else len(DEMO_SERIES) // 2
+    bar = anchors[0][0] if anchors else len(_bars(widget)) // 2
     cr.save()
     _rgb(cr, colour)
     cr.set_line_width(width)
@@ -1589,13 +1839,130 @@ _CHART_DRAW = {
 }
 
 
+def _no_data(cr, widget):
+    """Border + 'no data' placeholder for a widget whose series was
+    cleared (see StockWidget._draw)."""
+    _bg(cr, widget, (1.0, 1.0, 1.0), stroke=(0.55, 0.55, 0.55))
+    _wtext(cr, widget, widget.pkind, widget.width / 2,
+           widget.height / 2 - 4, size=12, align="center",
+           rgb=(0.4, 0.4, 0.4), max_width=widget.width - 12)
+    _wtext(cr, widget, "No data -- call set_series() or load_csv()",
+           widget.width / 2, widget.height / 2 + 14, size=11,
+           align="center", rgb=(0.4, 0.4, 0.4),
+           max_width=widget.width - 12)
+
+
 class StockWidget(Widget):
     """One of the 37 Stock Market widgets (archetype Chart/Label in
     the palette, drawn here instead of the generic panel)."""
 
     ARCHETYPE = "Chart"
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Own series per slot (1, 2, 3): None means "use the built-in
+        # demo series for that slot"; a list (possibly empty) is data
+        # the user fed in. Runtime state only -- never saved in .fdj.
+        self._series = [None, None, None]
+
+    # --- data ingestion (set_series is the C API; load_csv is new) -----
+    def set_series(self, bars, which=1):
+        """Replace the series in slot *which* (1, 2 or 3).
+
+        *bars* is a list of (open, high, low, close, volume) tuples
+        (or dicts with those keys), or None to revert the slot to the
+        built-in demo series. Resets the view window (like C
+        ``set_series``) and marks the widget dirty so the host
+        redraws. The multi-symbol charts read slots 2/3 as their
+        second/third symbols.
+        """
+        if not 1 <= which <= 3:
+            raise ValueError("series slot must be 1, 2 or 3, got %r"
+                             % (which,))
+        self._series[which - 1] = _validate_bars(bars)
+        if "view-first" in self.prop_names():
+            self.props.pop("view-first", None)
+        if "view-count" in self.prop_names():
+            self.props.pop("view-count", None)
+        self._mark_dirty()
+
+    def populate(self, bars, which=1):
+        """Alias for ``set_series``: fill the widget with *bars*.
+
+        The clear/populate pair: ``widget.clear()`` empties the
+        series, ``widget.populate(bars)`` (or ``set_series``) refills
+        it.
+        """
+        self.set_series(bars, which=which)
+
+    def get_series(self, which=1):
+        """The bars slot *which* currently plots: the widget's own
+        series when set, else the built-in demo series for that slot.
+        Returns a copy, so callers cannot mutate the plotted data.
+        """
+        return list(_bars(self, which))
+
+    def add_point(self, bar):
+        """Append one (open, high, low, close, volume) bar to the
+        primary series and return the new bar count.
+
+        If no own series was set yet, this starts a fresh series
+        (it does NOT extend the demo series)."""
+        bar = _validate_bars([bar], what="add_point")[0]
+        if self._series[0] is None:
+            self._series[0] = []
+        self._series[0].append(bar)
+        self._mark_dirty()
+        return len(self._series[0])
+
+    def clear(self, which=0):
+        """Empty the series: *which* 0 clears all three slots, 1..3
+        clears one slot. A cleared widget draws the no-data
+        placeholder until ``populate`` / ``set_series`` refills it
+        (or ``set_series(None)`` restores the demo series).
+        """
+        if which == 0:
+            self._series = [[], [], []]
+        elif 1 <= which <= 3:
+            self._series[which - 1] = []
+        else:
+            raise ValueError("series slot must be 0..3, got %r"
+                             % (which,))
+        self._mark_dirty()
+
+    def load_csv(self, source, which=1):
+        """Load OHLCV bars from a CSV file into slot *which*.
+
+        *source* is a path or a file-like object; see module
+        ``load_csv`` for the format. Returns the number of bars
+        loaded. Raises ValueError naming the offending row on bad
+        data, and leaves the previous series untouched in that case.
+        """
+        bars = load_csv(source)
+        self.set_series(bars, which=which)
+        return len(bars)
+
+    def item_count(self, which=1):
+        """Number of bars slot *which* currently plots (C parity)."""
+        return len(_bars(self, which))
+
     def _draw(self, cr):
+        # A cleared series draws the no-data placeholder instead of a
+        # chart: every _draw_<kind> indexes bars[-1]/bars[0], so the
+        # check has to happen before dispatch, not inside each kind.
+        # Multi-symbol kinds need their extra slots too.
+        own = self._series
+        if own[0] is not None and len(own[0]) == 0:
+            _no_data(cr, self)
+            return
+        if self.pkind in _MULTI_KINDS:
+            if own[1] is not None and len(own[1]) == 0:
+                _no_data(cr, self)
+                return
+            if (self.pkind in _THREE_SERIES_KINDS
+                    and own[2] is not None and len(own[2]) == 0):
+                _no_data(cr, self)
+                return
         draw = _CHART_DRAW.get(self.pkind)
         if draw is not None:
             draw(cr, self)
