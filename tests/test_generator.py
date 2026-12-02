@@ -118,6 +118,23 @@ class GeneratorTests(unittest.TestCase):
         self.assertNotIn("('GtkButton_001', 'OnChange')", text)
         self.assertIn("NOTE: OnChange has no runtime wiring", text)
 
+    def test_task4_release_goes_to_pressed_widget(self):
+        """Task 4: the generated app tracks _PRESSED on ButtonPress and
+        dispatches OnMouseUp to it on ButtonRelease, so a release over
+        another widget does not fire that widget's handler."""
+        project, _, _, _ = _sample_project()
+        text = generator.generate(project)
+        self.assertIn("_PRESSED = [None]", text)
+        self.assertIn("def _dispatch_to(widget, event):", text)
+        self.assertIn("_PRESSED[0] = _hit_widget(_WIDGETS, event.x, event.y)",
+                      text)
+        self.assertIn("widget = _PRESSED[0]", text)
+        self.assertIn('_dispatch_to(widget, "OnMouseUp")', text)
+        # Release must NOT dispatch by hit-testing the release point.
+        self.assertNotIn('_dispatch(_WIDGETS, event.x, event.y, "OnMouseUp")',
+                         text)
+        compile(text, "<generated>", "exec")
+
     def test_menubar(self):
         project = Project()
         project.menubar = "File: New | Open | - | Quit\nHelp: About"
