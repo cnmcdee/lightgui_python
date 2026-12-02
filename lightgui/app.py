@@ -76,6 +76,9 @@ class Application:
 
         self.canvas = Canvas(self.project)
         self.canvas.state.on_change = self._on_canvas_change
+        # A widget placed by a canvas click refreshes the code view
+        # at once (Lazarus-style sync).
+        self.canvas.state.on_placed = lambda _w: self.refresh_code_view()
         # Phase 3: the Object Inspector opens as its own window
         # alongside the designer (C behaviour) and follows canvas
         # selection.
@@ -231,6 +234,8 @@ class Application:
         tree.append_column(column)
         tree.connect("cursor-changed", self._on_palette_cursor_changed)
         tree.connect("row-activated", self._on_palette_row_activated)
+        tree.connect("button-press-event",
+                     self._on_palette_button_press)
         self.palette_tree = tree
 
         scrolled = Gtk.ScrolledWindow()
@@ -294,6 +299,24 @@ class Application:
             return None
         kind = model.get_value(tree_iter, 1)
         return kind or None
+
+    def _on_palette_button_press(self, tree, event):
+        # Clicking the already-armed row again cancels placement
+        # (cursor-changed does not fire for the already-selected row).
+        result = tree.get_path_at_pos(int(event.x), int(event.y))
+        if result is None:
+            return False
+        path = result[0]
+        model = tree.get_model()
+        tree_iter = model.get_iter(path)
+        kind = model.get_value(tree_iter, 1)
+        if kind and kind == self.canvas.pending_kind:
+            self.canvas.set_pending_kind(None)
+            tree.get_selection().unselect_all()
+            self._update_status()
+            self.set_status("Placement cancelled")
+            return True
+        return False
 
     def _on_palette_cursor_changed(self, _tree):
         kind = self._selected_palette_kind()

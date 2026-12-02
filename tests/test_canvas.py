@@ -26,12 +26,29 @@ class CanvasPlacementTests(unittest.TestCase):
         self.assertEqual((widgets[0].width, widgets[0].height), (150, 36))
         self.assertIs(self.state.selected, widgets[0])
 
-    def test_pending_kind_persists_across_placements(self):
+    def test_pending_kind_disarms_after_one_placement(self):
+        # Placing one widget disarms placement mode: a second click
+        # on empty canvas places nothing.
         self.state.set_pending_kind("GtkButton")
         self.state.button_press(200, 150, now_ms=1000.0)
+        self.assertIsNone(self.state.pending_kind)
         self.state.button_press(400, 300, now_ms=2000.0)
-        self.assertEqual(len(self.state.project.widgets), 2)
-        self.assertEqual(self.state.pending_kind, "GtkButton")
+        self.assertEqual(len(self.state.project.widgets), 1)
+
+    def test_escape_cancels_pending_kind(self):
+        self.state.set_pending_kind("GtkButton")
+        self.assertTrue(self.state.key("Escape"))
+        self.assertIsNone(self.state.pending_kind)
+        self.state.button_press(200, 150, now_ms=1000.0)
+        self.assertEqual(len(self.state.project.widgets), 0)
+
+    def test_on_placed_fires_after_canvas_click_placement(self):
+        seen = []
+        self.state.on_placed = seen.append
+        self.state.set_pending_kind("GtkButton")
+        self.state.button_press(200, 150, now_ms=1000.0)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(seen[0].kind, "GtkButton")
 
     def test_unknown_pending_kind_is_ignored(self):
         self.state.set_pending_kind("GtkNoSuchWidget")

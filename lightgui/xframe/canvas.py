@@ -73,6 +73,8 @@ class CanvasState:
         self.last_press_id = -1
         self.last_press_ms = 0.0
         self.on_change = None      # called after any state change
+        self.on_placed = None      # called with the placed widget,
+                                   # after a canvas-click placement
         # Phase 3: called only when the selection actually changes
         # (the Inspector refreshes on it; prop edits and drags do
         # not rebuild the Inspector, or typing would lose focus).
@@ -193,7 +195,14 @@ class CanvasState:
             if placed is not None:
                 self._wire(placed)
                 self.handles_on = False
+                # Single-placement: placing one widget disarms
+                # placement mode, so the next click does not place
+                # another fresh widget. Select a widget in the palette
+                # again to place another.
+                self.pending_kind = None
                 self._changed()
+                if self.on_placed is not None:
+                    self.on_placed(placed)
         return True
 
     def _pending_default_w(self):
@@ -247,8 +256,12 @@ class CanvasState:
                 return False
             return self.delete_selected()
         if key_name == "Escape":
-            had = self.handles_on or self.project.selected is not None
+            had = (self.handles_on or self.project.selected is not None
+                   or self.pending_kind is not None)
             self.clear_selection()
+            # Escape also cancels an armed placement (same as clicking
+            # the selected palette entry again).
+            self.pending_kind = None
             return had
         return False
 
