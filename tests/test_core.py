@@ -33,7 +33,8 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual((widget.width, widget.height), (150, 36))
         self.assertEqual(widget.archetype, "Button")
         widget = core.create("GtkAboutDialog", "GtkAboutDialog_001")
-        self.assertEqual((widget.width, widget.height), (300, 220))
+        # Task 3: content-minimum size (was 300x220).
+        self.assertEqual((widget.width, widget.height), (520, 260))
 
     def test_create_explicit_size(self):
         widget = core.create("GtkButton", "B", 0, 0, 200, 50)

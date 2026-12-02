@@ -76,3 +76,45 @@ class PaletteTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Task3MinSizesTests(unittest.TestCase):
+    """Task 3: placement sizes are max(registry default, content minimum)
+    so the outer border encloses the widget's fixed content."""
+
+    MIN_SIZES = {
+        "GtkAboutDialog": (520, 260),
+        "GtkAssistant": (320, 280),
+        "GtkColorChooserDialog": (340, 240),
+        "GtkFileChooserDialog": (360, 240),
+        "GtkFontChooserDialog": (340, 240),
+        "GtkPrintUnixDialog": (360, 300),
+        "GtkShortcutsWindow": (320, 300),
+        "TCalendarDialog": (320, 280),
+        "TColorDialog": (520, 300),
+        "TFindDialog": (380, 260),
+        "TFontDialog": (320, 320),
+        "TOpenPictureDialog": (400, 240),
+        "TPageSetupDialog": (320, 400),
+        "TPrintDialog": (320, 300),
+        "TReplaceDialog": (360, 260),
+        "TSavePictureDialog": (400, 240),
+        "TSelectDirectoryDialog": (360, 260),
+        "TTaskDialog": (340, 280),
+        "GtkCalendar": (260, 200),
+        "TCalendar": (260, 200),
+        "GtkTreeView": (320, 200),
+        "TListView": (320, 200),
+        "TStringGrid": (360, 200),
+        "GtkAppChooserWidget": (320, 240),
+        "GtkColorChooserWidget": (340, 260),
+        "GtkFileChooserWidget": (340, 260),
+        "GtkFontChooserWidget": (340, 260),
+    }
+
+    def test_min_sizes(self):
+        by_name = {e.name: e for e in palette.PALETTE}
+        self.assertEqual(len(self.MIN_SIZES), 27)
+        for name, (w, h) in self.MIN_SIZES.items():
+            entry = by_name[name]
+            self.assertEqual((entry.default_w, entry.default_h), (w, h), name)
